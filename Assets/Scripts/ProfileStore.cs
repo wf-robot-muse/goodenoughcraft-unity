@@ -529,6 +529,25 @@ namespace GoodEnoughCraft
             return ok;
         }
 
+        /// <summary>Manifest savedAt (ISO UTC) for a slot, or "".</summary>
+        public string SlotSavedAt(string userId, string worldId, string slot)
+        {
+            try
+            {
+                if (!IsSafeId(userId) || !IsSafeId(worldId) ||
+                    SanitizeSlotName(slot) != slot)
+                    return "";
+                string path = Path.Combine(
+                    SlotDir(userId, worldId, slot), "manifest.json");
+                if (!File.Exists(path)) return "";
+                var manifest = JsonUtility.FromJson<SlotManifest>(
+                    File.ReadAllText(path));
+                return manifest != null && manifest.savedAt != null
+                    ? manifest.savedAt : "";
+            }
+            catch { return ""; }
+        }
+
         /// <summary>
         /// Load a slot. Missing files = fresh slot (empty data, no
         /// error). Corrupt files = empty data + LastError set; never throws.

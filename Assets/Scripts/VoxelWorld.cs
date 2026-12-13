@@ -11,7 +11,8 @@ namespace GoodEnoughCraft
     public sealed class VoxelWorld : MonoBehaviour
     {
         public const int ViewRadius = 6;
-        private const int BuildsPerFrame = 2;
+        private const float BuildBudgetMs = 6f;
+        private const int MaxBuildsPerFrame = 6;
 
         public WorldData Data { get; } = new WorldData();
         public Transform Focus { get; set; }
@@ -95,11 +96,19 @@ namespace GoodEnoughCraft
             var pending = new List<Vector2Int>(_dirty);
             pending.Sort((a, b) =>
                 (a - center).sqrMagnitude.CompareTo((b - center).sqrMagnitude));
-            int budget = BuildsPerFrame;
+            // Time-budgeted: always build at least the nearest chunk,
+            // then keep going while this frame has budget. Fixed
+            // 2/frame both starved streaming and spiked frames when
+            // a chunk was expensive (reads as clunky physics).
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            int built = 0;
             foreach (Vector2Int coord in pending)
             {
-                if (budget-- <= 0) break;
+                if (built >= MaxBuildsPerFrame) break;
+                if (built > 0 && watch.ElapsedMilliseconds > BuildBudgetMs)
+                    break;
                 BuildChunk(coord);
+                built++;
             }
         }
 

@@ -10,10 +10,12 @@ namespace GoodEnoughCraft
     public sealed class GrayboxHud : MonoBehaviour
     {
         public bool HudEnabled { get; set; }
+        public bool SuppressClickOverlay { get; set; }
 
         private PlayerController _player;
         private BlockInteractor _interactor;
         private Texture2D _white;
+        private Texture2D _atlas;
 
         public void Init(PlayerController player, BlockInteractor interactor)
         {
@@ -22,6 +24,7 @@ namespace GoodEnoughCraft
             _white = new Texture2D(1, 1);
             _white.SetPixel(0, 0, Color.white);
             _white.Apply();
+            _atlas = Resources.Load<Texture2D>("atlas");
         }
 
         private void OnDestroy()
@@ -109,9 +112,20 @@ namespace GoodEnoughCraft
             {
                 Rect rect = HotbarSlotRect(i);
                 Fill(rect, new Color(0f, 0f, 0f, 0.55f));
-                Color c = Blocks.HudColor(Blocks.Hotbar[i]);
-                Fill(new Rect(rect.x + 5 * scale, rect.y + 5 * scale,
-                              rect.width - 10 * scale, rect.height - 10 * scale), c);
+                Rect inner = new Rect(rect.x + 5 * scale, rect.y + 5 * scale,
+                    rect.width - 10 * scale, rect.height - 10 * scale);
+                if (_atlas != null)
+                {
+                    // Draw the block's side tile from the atlas.
+                    Vector2Int tile = Blocks.Tile(Blocks.Hotbar[i], 0);
+                    var texCoords = new Rect(
+                        tile.x / (float)Blocks.AtlasCols,
+                        1f - (tile.y + 1) / (float)Blocks.AtlasRows,
+                        1f / Blocks.AtlasCols, 1f / Blocks.AtlasRows);
+                    GUI.DrawTextureWithTexCoords(inner, _atlas, texCoords);
+                }
+                else
+                    Fill(inner, Blocks.HudColor(Blocks.Hotbar[i]));
                 if (i == _interactor.SelectedSlot)
                 {
                     float b = 3 * scale;
@@ -126,9 +140,15 @@ namespace GoodEnoughCraft
             }
             labelStyle.fontSize = Mathf.RoundToInt(16 * hotbarText);
             Rect first = HotbarSlotRect(0);
-            GUI.Label(new Rect(cx - 150 * scale, first.y - 26 * scale,
-                               300 * scale, 22 * scale),
+            var nameRect = new Rect(cx - 150 * scale, first.y - 26 * scale,
+                                    300 * scale, 22 * scale);
+            labelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+            GUI.Label(new Rect(nameRect.x + 1.5f, nameRect.y + 1.5f,
+                               nameRect.width, nameRect.height),
                       Blocks.Name(_interactor.SelectedBlock), labelStyle);
+            labelStyle.normal.textColor = Color.white;
+            GUI.Label(nameRect, Blocks.Name(_interactor.SelectedBlock),
+                      labelStyle);
 
             // Help strip (desktop/gamepad only; touch has buttons).
             if (!TouchState.Active)
@@ -139,18 +159,19 @@ namespace GoodEnoughCraft
                     fontStyle = FontStyle.Bold,
                 };
                 helpStyle.normal.textColor = Color.white;
-                Fill(new Rect(6 * scale, 6 * scale, 700 * scale, 76 * scale),
+                float helpW = Mathf.Min(700 * scale, Screen.width - 12 * scale);
+                Fill(new Rect(6 * scale, 6 * scale, helpW, 76 * scale),
                      new Color(0f, 0f, 0f, 0.45f));
                 string mode = _player.Flying ? "FLY" : "WALK";
                 GUI.Label(new Rect(12 * scale, 10 * scale, 640 * scale, 24 * scale),
                           $"GoodEnoughCraft   [{mode}]", helpStyle);
                 helpStyle.fontSize = Mathf.RoundToInt(12 * menuScale);
                 GUI.Label(new Rect(12 * scale, 34 * scale, 760 * scale, 44 * scale),
-                          "WASD move · mouse look · Space jump · Shift sprint · F fly (Space/C up/down) · L flashlight\n" +
+                          "WASD move · mouse look · Space jump · Shift sprint · F fly · L flashlight\n" +
                           "Hold LMB mine · RMB place · 1-0 / wheel select · Esc pause",
                           helpStyle);
 
-                if (!_player.PointerLocked &&
+                if (!SuppressClickOverlay && !_player.PointerLocked &&
                     InputPoller.LastDevice ==
                         InputPoller.InputDevice.KeyboardMouse)
                 {

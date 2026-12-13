@@ -91,6 +91,62 @@ namespace GoodEnoughCraft
 
         public static Color HudColor(byte id) => FaceColor(id, 1);
 
+        // Texture atlas: 8x4 tiles of 32px (tools/make_atlas.py,
+        // ported from the Godot original's procedural art).
+        public const int AtlasCols = 8;
+        public const int AtlasRows = 4;
+
+        /// <summary>Atlas tile (col,row from top) for a face kind.</summary>
+        public static Vector2Int Tile(byte id, int face)
+        {
+            switch (id)
+            {
+                case Grass:
+                    return face == 1 ? new Vector2Int(0, 0)
+                         : face == 2 ? new Vector2Int(2, 0)
+                         : new Vector2Int(1, 0);
+                case Dirt: return new Vector2Int(2, 0);
+                case Stone: return new Vector2Int(3, 0);
+                case Cobble: return new Vector2Int(4, 0);
+                case Log:
+                    return face == 0 ? new Vector2Int(5, 0)
+                                     : new Vector2Int(6, 0);
+                case Planks: return new Vector2Int(7, 0);
+                case Leaves: return new Vector2Int(0, 1);
+                case Sand: return new Vector2Int(1, 1);
+                case Brick: return new Vector2Int(2, 1);
+                case Glass: return new Vector2Int(3, 1);
+                case SnowGrass:
+                    return face == 1 ? new Vector2Int(4, 1)
+                         : face == 2 ? new Vector2Int(2, 0)
+                         : new Vector2Int(5, 1);
+                case CoalOre: return new Vector2Int(6, 1);
+                case IronOre: return new Vector2Int(7, 1);
+                case GoldOre: return new Vector2Int(0, 2);
+                case Cactus:
+                    return face == 0 ? new Vector2Int(1, 2)
+                                     : new Vector2Int(2, 2);
+                case Water: return new Vector2Int(3, 2);
+                default: return new Vector2Int(3, 0);
+            }
+        }
+
+        /// <summary>
+        /// UV for a tile-local point (0..1, v up). Inset by half a
+        /// texel so mip levels don't bleed neighbouring tiles.
+        /// </summary>
+        public static Vector2 TileUv(Vector2Int tile, float u, float v)
+        {
+            const float insetU = 0.5f / 256f;
+            const float insetV = 0.5f / 128f;
+            float x0 = tile.x / (float)AtlasCols + insetU;
+            float x1 = (tile.x + 1) / (float)AtlasCols - insetU;
+            // Atlas rows count from the top; UV v counts from bottom.
+            float y1 = 1f - tile.y / (float)AtlasRows - insetV;
+            float y0 = 1f - (tile.y + 1) / (float)AtlasRows + insetV;
+            return new Vector2(Mathf.Lerp(x0, x1, u), Mathf.Lerp(y0, y1, v));
+        }
+
         /// <summary>Bare-hand break seconds (Godot parity). Water/air: unmineable.</summary>
         public static float BreakSeconds(byte id)
         {

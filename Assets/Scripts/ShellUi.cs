@@ -43,12 +43,19 @@ namespace GoodEnoughCraft
         private Text _lastPadLabel;
         private GameObject _lastSelected;
 
-        private static readonly Color PanelColor = new Color(0.10f, 0.11f, 0.13f, 0.97f);
-        private static readonly Color ButtonColor = new Color(0.20f, 0.23f, 0.28f, 1f);
-        private static readonly Color ButtonHover = new Color(0.30f, 0.36f, 0.44f, 1f);
-        private static readonly Color AccentColor = new Color(0.35f, 0.62f, 0.30f, 1f);
+        // Project is Gamma colour space: authored values display
+        // as-is. (Verified by screenshot pixel check — converting
+        // to linear rendered panels near-black.)
+        private static Color Srgb(float r, float g, float b, float a = 1f) =>
+            new Color(r, g, b, a);
+        private static readonly Color PanelColor = Srgb(0.14f, 0.16f, 0.20f);
+        private static readonly Color ButtonColor = Srgb(0.30f, 0.34f, 0.42f);
+        private static readonly Color ButtonHover = Srgb(0.40f, 0.47f, 0.57f);
+        private static readonly Color ButtonPressed = Srgb(0.52f, 0.60f, 0.70f);
+        private static readonly Color AccentColor = Srgb(0.32f, 0.62f, 0.30f);
+        private static readonly Color AccentHover = Srgb(0.40f, 0.72f, 0.36f);
         private static readonly Color TextColor = Color.white;
-        private static readonly Color DimColor = new Color(0.78f, 0.82f, 0.88f, 1f);
+        private static readonly Color DimColor = Srgb(0.80f, 0.84f, 0.90f);
 
         public void Init(GameApp app)
         {
@@ -119,7 +126,7 @@ namespace GoodEnoughCraft
             var go = new GameObject("Label");
             go.transform.SetParent(parent, false);
             var rect = go.AddComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(600, scaled + 14);
+            rect.sizeDelta = new Vector2(200, scaled + 12);
             var label = go.AddComponent<Text>();
             label.font = _font;
             label.fontSize = scaled;
@@ -129,9 +136,12 @@ namespace GoodEnoughCraft
             label.text = text;
             label.horizontalOverflow = HorizontalWrapMode.Wrap;
             label.verticalOverflow = VerticalWrapMode.Overflow;
+            label.raycastTarget = false; // never block buttons/scroll
             var layout = go.AddComponent<LayoutElement>();
-            layout.minHeight = scaled + 14;
+            layout.minWidth = 0;
+            layout.preferredWidth = 0;
             layout.flexibleWidth = 1;
+            layout.minHeight = scaled + 12;
             return label;
         }
 
@@ -144,18 +154,32 @@ namespace GoodEnoughCraft
             var rect = go.AddComponent<RectTransform>();
             rect.sizeDelta = new Vector2(420, height);
             var image = go.AddComponent<Image>();
-            image.color = accent ? AccentColor : ButtonColor;
+            // ColorBlock drives the tint; image stays white or the
+            // colour gets squared (near-black buttons, gate item 6).
+            image.color = Color.white;
             var button = go.AddComponent<Button>();
             button.targetGraphic = image;
             ColorBlock colors = button.colors;
             colors.normalColor = accent ? AccentColor : ButtonColor;
-            colors.highlightedColor = ButtonHover;
-            colors.selectedColor = ButtonHover;
-            colors.pressedColor = new Color(0.45f, 0.55f, 0.65f, 1f);
+            colors.highlightedColor = accent ? AccentHover : ButtonHover;
+            colors.selectedColor = accent ? AccentHover : ButtonHover;
+            colors.pressedColor = ButtonPressed;
+            colors.fadeDuration = 0.06f;
             button.colors = colors;
             var layout = go.AddComponent<LayoutElement>();
             layout.minHeight = height;
-            layout.flexibleWidth = 1;
+            layout.preferredHeight = height;
+            // In a Row, buttons take their text width; in a Column the
+            // layout group force-expands them to full width. Equal
+            // flexible widths squeezed row buttons and pushed labels
+            // off-panel (Loop 3 gate: missing text, unlabeled bars).
+            string longest = "";
+            foreach (string line in (text ?? "").Split('\n'))
+                if (line.Length > longest.Length) longest = line;
+            float textWidth = longest.Length * fontSize * 0.62f + 36f;
+            layout.preferredWidth = Mathf.Clamp(textWidth, 104f, 340f);
+            layout.minWidth = 88f;
+            layout.flexibleWidth = 0;
             Text label = Label(go.transform, text, fontSize,
                                TextAnchor.MiddleCenter, TextColor, bold: true);
             Stretch(label.rectTransform);
@@ -168,7 +192,14 @@ namespace GoodEnoughCraft
             var go = new GameObject("Column");
             go.transform.SetParent(parent, false);
             var rect = go.AddComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(width, 100);
+            // Anchors stretch across the parent; sizeDelta.x must be
+            // 0 or the column becomes parentWidth+width and every
+            // child overflows the panel (Loop 3 gate root cause).
+            rect.anchorMin = new Vector2(0, 1);
+            rect.anchorMax = new Vector2(1, 1);
+            rect.pivot = new Vector2(0.5f, 1);
+            rect.sizeDelta = new Vector2(0, 100);
+            rect.anchoredPosition = Vector2.zero;
             var layout = go.AddComponent<VerticalLayoutGroup>();
             layout.spacing = spacing;
             layout.childControlWidth = true;
@@ -190,17 +221,29 @@ namespace GoodEnoughCraft
             layout.spacing = spacing;
             layout.childControlWidth = true;
             layout.childControlHeight = true;
-            layout.childForceExpandWidth = true;
+            layout.childForceExpandWidth = false;
             layout.childForceExpandHeight = false;
+            layout.childAlignment = TextAnchor.MiddleLeft;
             var element = go.AddComponent<LayoutElement>();
             element.minHeight = 52;
+            element.flexibleWidth = 1;
             return go;
         }
+
+        private Vector2 CanvasSize =>
+            _canvas != null
+                ? _canvas.GetComponent<RectTransform>().rect.size
+                : new Vector2(1280, 720);
 
         /// <summary>Scrollable column inside a sized panel; returns content.</summary>
         private Transform ScrollColumn(Transform parent, Vector2 panelSize,
                                        string title)
         {
+            // Never larger than the canvas (portrait/narrow windows).
+            Vector2 canvas = CanvasSize;
+            panelSize = new Vector2(
+                Mathf.Min(panelSize.x, canvas.x - 24f),
+                Mathf.Min(panelSize.y, canvas.y - 24f));
             GameObject panel = Panel(parent, panelSize, PanelColor);
             var panelRect = panel.GetComponent<RectTransform>();
             panelRect.anchorMin = panelRect.anchorMax = new Vector2(0.5f, 0.5f);
@@ -228,7 +271,7 @@ namespace GoodEnoughCraft
             scrollRectTransform.anchorMin = Vector2.zero;
             scrollRectTransform.anchorMax = Vector2.one;
             scrollRectTransform.offsetMin = new Vector2(8, 8);
-            scrollRectTransform.offsetMax = new Vector2(-8, -60);
+            scrollRectTransform.offsetMax = new Vector2(-22, -60);
             var scroll = scrollGo.AddComponent<ScrollRect>();
             scroll.horizontal = false;
             scroll.vertical = true;
@@ -243,12 +286,29 @@ namespace GoodEnoughCraft
             scroll.viewport = viewport.GetComponent<RectTransform>();
 
             GameObject content = Column(viewport.transform, panelSize.x - 40);
-            var contentRect = content.GetComponent<RectTransform>();
-            contentRect.anchorMin = new Vector2(0, 1);
-            contentRect.anchorMax = new Vector2(1, 1);
-            contentRect.pivot = new Vector2(0.5f, 1);
-            contentRect.anchoredPosition = Vector2.zero;
-            scroll.content = contentRect;
+            scroll.content = content.GetComponent<RectTransform>();
+            // Visible scrollbar so long pages read as scrollable.
+            var barGo = new GameObject("Scrollbar");
+            barGo.transform.SetParent(panel.transform, false);
+            var barRect = barGo.AddComponent<RectTransform>();
+            barRect.anchorMin = new Vector2(1, 0);
+            barRect.anchorMax = new Vector2(1, 1);
+            barRect.pivot = new Vector2(1, 0.5f);
+            barRect.sizeDelta = new Vector2(14, 0);
+            barRect.offsetMin = new Vector2(-14, 8);
+            barRect.offsetMax = new Vector2(0, -60);
+            barGo.AddComponent<Image>().color = Srgb(0.20f, 0.23f, 0.28f);
+            var handleGo = new GameObject("Handle");
+            handleGo.transform.SetParent(barGo.transform, false);
+            Stretch(handleGo.AddComponent<RectTransform>());
+            handleGo.AddComponent<Image>().color = Srgb(0.55f, 0.62f, 0.70f);
+            var scrollbar = barGo.AddComponent<Scrollbar>();
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            scrollbar.handleRect = handleGo.GetComponent<RectTransform>();
+            scrollbar.targetGraphic = handleGo.GetComponent<Image>();
+            scroll.verticalScrollbar = scrollbar;
+            scroll.verticalScrollbarVisibility =
+                ScrollRect.ScrollbarVisibility.AutoHide;
             return content.transform;
         }
 
@@ -260,11 +320,13 @@ namespace GoodEnoughCraft
             var rect = go.AddComponent<RectTransform>();
             rect.sizeDelta = new Vector2(420, 52);
             var image = go.AddComponent<Image>();
-            image.color = new Color(0.16f, 0.18f, 0.22f, 1f);
+            image.color = Srgb(0.20f, 0.23f, 0.28f);
             var field = go.AddComponent<InputField>();
             field.characterLimit = maxLength;
             var layout = go.AddComponent<LayoutElement>();
             layout.minHeight = 52;
+            layout.minWidth = 0;
+            layout.preferredWidth = 240;
             layout.flexibleWidth = 1;
 
             Text text = Label(go.transform, "", 20);
@@ -305,7 +367,7 @@ namespace GoodEnoughCraft
             var rect = go.AddComponent<RectTransform>();
             rect.sizeDelta = new Vector2(56, 52);
             var bg = go.AddComponent<Image>();
-            bg.color = new Color(0.16f, 0.18f, 0.22f, 1f); // visible unchecked
+            bg.color = Srgb(0.38f, 0.42f, 0.50f); // visible unchecked
             var toggle = go.AddComponent<Toggle>();
             toggle.targetGraphic = bg;
             var checkGo = new GameObject("Check");
@@ -315,11 +377,20 @@ namespace GoodEnoughCraft
             checkRect.anchorMax = new Vector2(0.8f, 0.8f);
             checkRect.offsetMin = checkRect.offsetMax = Vector2.zero;
             var check = checkGo.AddComponent<Image>();
-            check.color = new Color(0.45f, 0.85f, 0.40f, 1f); // high contrast
+            check.color = Srgb(0.45f, 0.85f, 0.40f); // high contrast
             toggle.graphic = check;
             var layout = go.AddComponent<LayoutElement>();
             layout.minWidth = 56;
+            layout.preferredWidth = 56;
+            layout.minHeight = 44;
+            layout.preferredHeight = 44;
             layout.flexibleWidth = 0;
+            layout.flexibleHeight = 0;
+            ColorBlock toggleColors = toggle.colors;
+            toggleColors.normalColor = Color.white;
+            toggleColors.highlightedColor = new Color(1.25f, 1.25f, 1.25f);
+            toggleColors.selectedColor = new Color(1.25f, 1.25f, 1.25f);
+            toggle.colors = toggleColors;
             toggle.isOn = value;
             if (onChanged != null)
                 toggle.onValueChanged.AddListener(v => onChanged(v));
@@ -332,13 +403,19 @@ namespace GoodEnoughCraft
                                   Func<float, string> format = null)
         {
             GameObject row = Row(parent);
-            Label(row.transform, label, 20);
+            Text name = Label(row.transform, label, 20);
+            LayoutElement nameLayout =
+                name.gameObject.GetComponent<LayoutElement>();
+            nameLayout.minWidth = 230;
+            nameLayout.preferredWidth = 230;
+            nameLayout.flexibleWidth = 0;
             var go = new GameObject("Slider");
             go.transform.SetParent(row.transform, false);
             go.AddComponent<RectTransform>();
             var layout = go.AddComponent<LayoutElement>();
             layout.minHeight = 52;
-            layout.minWidth = 220;
+            layout.minWidth = 140;
+            layout.preferredWidth = 260;
             layout.flexibleWidth = 1;
             var slider = go.AddComponent<Slider>();
             slider.minValue = min;
@@ -350,23 +427,25 @@ namespace GoodEnoughCraft
             trackRect.anchorMin = new Vector2(0, 0.35f);
             trackRect.anchorMax = new Vector2(1, 0.65f);
             trackRect.offsetMin = trackRect.offsetMax = Vector2.zero;
-            trackGo.AddComponent<Image>().color =
-                new Color(0.16f, 0.18f, 0.22f, 1f);
+            trackGo.AddComponent<Image>().color = Srgb(0.24f, 0.27f, 0.33f);
             var fillGo = new GameObject("Fill");
             fillGo.transform.SetParent(trackGo.transform, false);
             var fillRect = fillGo.AddComponent<RectTransform>();
             fillRect.anchorMin = Vector2.zero;
             fillRect.anchorMax = new Vector2(0, 1);
             fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
-            fillGo.AddComponent<Image>().color =
-                new Color(0.45f, 0.85f, 0.40f, 1f);
+            fillGo.AddComponent<Image>().color = Srgb(0.45f, 0.85f, 0.40f);
             slider.fillRect = fillRect;
             var handleGo = new GameObject("Handle");
             handleGo.transform.SetParent(go.transform, false);
             var handleRect = handleGo.AddComponent<RectTransform>();
-            handleRect.sizeDelta = new Vector2(28, 44);
+            // Slider stretches handle anchors vertically; sizeDelta.y
+            // adds to that, so keep it 0 (was a 90px white slab).
+            handleRect.sizeDelta = new Vector2(24, 0);
             var handleImage = handleGo.AddComponent<Image>();
             handleImage.color = Color.white;
+            trackGo.GetComponent<Image>().raycastTarget = false;
+            fillGo.GetComponent<Image>().raycastTarget = false;
             slider.handleRect = handleRect;
             slider.targetGraphic = handleImage;
             slider.direction = Slider.Direction.LeftToRight;
@@ -375,6 +454,7 @@ namespace GoodEnoughCraft
                                     TextAnchor.MiddleRight);
             var valueLayout = valueLabel.gameObject.GetComponent<LayoutElement>();
             valueLayout.minWidth = 90;
+            valueLayout.preferredWidth = 90;
             valueLayout.flexibleWidth = 0;
             void Refresh(float v) =>
                 valueLabel.text = format != null
@@ -477,17 +557,34 @@ namespace GoodEnoughCraft
         {
             Transform root = _screens[screen].transform;
             Clear(root);
-            GameObject panel = Panel(root, new Vector2(width + 36, 620), PanelColor);
+            return AutoPanel(root, width, 14);
+        }
+
+        /// <summary>
+        /// Centred panel that sizes its height to its content (no
+        /// fixed 620px slab with a void under the buttons) and never
+        /// exceeds the canvas width.
+        /// </summary>
+        private Transform AutoPanel(Transform parent, float width,
+                                    float spacing)
+        {
+            float panelWidth = Mathf.Min(width + 40f, CanvasSize.x - 24f);
+            GameObject panel = Panel(parent, new Vector2(panelWidth, 100),
+                                     PanelColor);
             var rect = panel.GetComponent<RectTransform>();
             rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
             rect.anchoredPosition = Vector2.zero;
-            GameObject column = Column(panel.transform, width, 14);
-            var colRect = column.GetComponent<RectTransform>();
-            colRect.anchorMin = new Vector2(0, 1);
-            colRect.anchorMax = new Vector2(1, 1);
-            colRect.pivot = new Vector2(0.5f, 1);
-            colRect.anchoredPosition = Vector2.zero;
-            return column.transform;
+            var layout = panel.AddComponent<VerticalLayoutGroup>();
+            layout.spacing = spacing;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            layout.padding = new RectOffset(20, 20, 20, 20);
+            var fitter = panel.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            return panel.transform;
         }
 
         private void BuildFront()
@@ -495,7 +592,7 @@ namespace GoodEnoughCraft
             Transform col = CenteredColumn(Screen.Front, 460);
             Label(col, "GoodEnoughCraft", 44, TextAnchor.MiddleCenter,
                   TextColor, bold: true);
-            Label(col, "Unity port · Loop 3 shell", 18,
+            Label(col, "Explore · mine · place · build", 18,
                   TextAnchor.MiddleCenter, DimColor);
             MakeButton(col, "Start", () => Show(Screen.Home), 26, 64, accent: true);
             MakeButton(col, "Settings", () =>
@@ -504,7 +601,7 @@ namespace GoodEnoughCraft
                 _settingsCategory = null;
                 Show(Screen.Settings);
             }, 26, 64);
-            Label(col, "Explore · mine · place · build", 16,
+            Label(col, "A voxel sandbox", 16,
                   TextAnchor.MiddleCenter, DimColor);
         }
 
@@ -517,9 +614,16 @@ namespace GoodEnoughCraft
             if (_app.Store.TryGetLastContext(out ProfileInfo lp,
                     out WorldInfo lw, out string ls))
             {
+                string savedAt = _app.Store.SlotSavedAt(lp.id, lw.id, ls);
+                string when = "";
+                if (DateTime.TryParse(savedAt, null,
+                        System.Globalization.DateTimeStyles.RoundtripKind,
+                        out DateTime parsed))
+                    when = "\nLast saved " +
+                           parsed.ToLocalTime().ToString("MMM d, h:mm tt");
                 MakeButton(col,
-                    $"Continue — {lp.name} / {lw.name} / {ls}",
-                    () => _app.Play(lp, lw, ls), 22, 60, accent: true);
+                    $"Continue — {lp.name} / {lw.name} / {ls}{when}",
+                    () => _app.Play(lp, lw, ls), 22, 72, accent: true);
             }
 
             Label(col, "Profiles", 22, TextAnchor.MiddleLeft, TextColor, true);
@@ -696,6 +800,13 @@ namespace GoodEnoughCraft
         {
             _settingsReturn = returnTo;
             _settingsCategory = null;
+            Show(Screen.Settings);
+        }
+
+        /// <summary>Open a settings category page directly (harness).</summary>
+        public void OpenSettingsCategory(string category)
+        {
+            _settingsCategory = category;
             Show(Screen.Settings);
         }
 
@@ -954,9 +1065,9 @@ namespace GoodEnoughCraft
             MakeButton(col, "Save now", () =>
             {
                 bool ok = _app.SaveSession(showToast: true, force: true);
-                if (ok) Toast("Saved.");
+                if (ok) Toast("Saved ✓  " + _app.SessionLabel);
             }, 24, 60);
-            MakeButton(col, "Quit to title", () => _app.QuitToTitle(), 24, 60);
+            MakeButton(col, "Save & quit to title", () => _app.QuitToTitle(), 24, 60);
         }
 
         // ------------------------------------------------------------ dialogs
@@ -977,20 +1088,10 @@ namespace GoodEnoughCraft
             Clear(_dialogRoot.transform);
             _dialogRoot.SetActive(true);
             SetModalState();
-            GameObject panel = Panel(_dialogRoot.transform,
-                                     new Vector2(560, 420), PanelColor);
-            var rect = panel.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = Vector2.zero;
-            GameObject column = Column(panel.transform, 520, 14);
-            var colRect = column.GetComponent<RectTransform>();
-            colRect.anchorMin = new Vector2(0, 1);
-            colRect.anchorMax = new Vector2(1, 1);
-            colRect.pivot = new Vector2(0.5f, 1);
-            colRect.anchoredPosition = Vector2.zero;
-            Label(column.transform, title, 24, TextAnchor.MiddleCenter,
+            Transform column = AutoPanel(_dialogRoot.transform, 520, 14);
+            Label(column, title, 24, TextAnchor.MiddleCenter,
                   TextColor, true);
-            return column.transform;
+            return column;
         }
 
         public void CloseDialog()
@@ -1068,7 +1169,7 @@ namespace GoodEnoughCraft
             rect.anchorMin = new Vector2(0.5f, 0);
             rect.anchorMax = new Vector2(0.5f, 0);
             rect.pivot = new Vector2(0.5f, 0);
-            rect.sizeDelta = new Vector2(760, 300);
+            rect.sizeDelta = new Vector2(760, 320);
             rect.anchoredPosition = new Vector2(0, 10);
             var image = _oskRoot.AddComponent<Image>();
             image.color = PanelColor;
@@ -1083,11 +1184,6 @@ namespace GoodEnoughCraft
             _oskRoot.SetActive(true);
             SetModalState();
             GameObject column = Column(_oskRoot.transform, 720, 6);
-            var colRect = column.GetComponent<RectTransform>();
-            colRect.anchorMin = new Vector2(0, 1);
-            colRect.anchorMax = new Vector2(1, 1);
-            colRect.pivot = new Vector2(0.5f, 1);
-            colRect.anchoredPosition = Vector2.zero;
             string[] rows =
             {
                 "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM-_",
@@ -1140,10 +1236,11 @@ namespace GoodEnoughCraft
             rect.anchorMin = new Vector2(0.5f, 0);
             rect.anchorMax = new Vector2(0.5f, 0);
             rect.pivot = new Vector2(0.5f, 0);
-            rect.sizeDelta = new Vector2(900, 48);
+            rect.sizeDelta = new Vector2(900, 52);
             rect.anchoredPosition = new Vector2(0, 18);
             var image = go.AddComponent<Image>();
-            image.color = new Color(0, 0, 0, 0.75f);
+            image.color = new Color(0, 0, 0, 0.85f);
+            image.raycastTarget = false;
             var textGo = new GameObject("ToastText");
             textGo.transform.SetParent(go.transform, false);
             Stretch(textGo.AddComponent<RectTransform>());
@@ -1152,6 +1249,7 @@ namespace GoodEnoughCraft
             _toastText.fontSize = 19;
             _toastText.alignment = TextAnchor.MiddleCenter;
             _toastText.color = TextColor;
+            _toastText.raycastTarget = false;
             _toastText.transform.parent.gameObject.SetActive(false);
         }
 

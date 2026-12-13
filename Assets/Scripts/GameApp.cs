@@ -17,6 +17,7 @@ namespace GoodEnoughCraft
         private enum State { Title, Playing, Paused }
 
         public ProfileStore Store { get; private set; }
+        public ShellUi Ui => _ui;
         public GameSettings Settings { get; private set; } = new GameSettings();
         public string SelectedProfileId { get; private set; } = "";
         public ProfileInfo SelectedProfile =>
@@ -293,6 +294,33 @@ namespace GoodEnoughCraft
                           " Started with what could be read.");
             Debug.Log($"Playing {SessionLabel} seed {world.seed} " +
                       $"edits {data.Edits.Count}");
+        }
+
+        /// <summary>Screenshot harness: play the last/default context.</summary>
+        public void PlayDefaultForShot()
+        {
+            if (Store.TryGetLastContext(out ProfileInfo lp,
+                    out WorldInfo lw, out string ls))
+                Play(lp, lw, ls);
+        }
+
+        /// <summary>
+        /// Screenshot harness: frame a deterministic in-game view.
+        /// Settings/time overrides are in-memory only.
+        /// </summary>
+        public void PrepareShotView(bool night, bool flashlight)
+        {
+            if (_player == null) return;
+            Settings.dayNightCycle = night;
+            _timeOfDay = night ? 0.0f : 0.5f;
+            int surface = TerrainGenerator.SurfaceHeight(
+                TerrainGenerator.SpawnX, TerrainGenerator.SpawnZ);
+            Vector3 pos = new Vector3(TerrainGenerator.SpawnX + 0.5f,
+                                      surface + 9f,
+                                      TerrainGenerator.SpawnZ + 14.5f);
+            _player.RestoreState(pos, 180f, 28f, true, flashlight);
+            if (_hud != null) _hud.SuppressClickOverlay = true;
+            ApplyDayNight();
         }
 
         private void DestroySession()

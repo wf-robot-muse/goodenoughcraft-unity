@@ -127,6 +127,64 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
+        public void AtlasTilesAndUvsAreValid()
+        {
+            // Every block/face maps inside the 8x4 atlas, UVs in
+            // 0..1, and grass/log/snow faces use distinct tiles.
+            for (byte id = 1; id <= Blocks.Cactus; id++)
+            for (int face = 0; face < 3; face++)
+            {
+                Vector2Int tile = Blocks.Tile(id, face);
+                Assert.GreaterOrEqual(tile.x, 0);
+                Assert.Less(tile.x, Blocks.AtlasCols);
+                Assert.GreaterOrEqual(tile.y, 0);
+                Assert.Less(tile.y, Blocks.AtlasRows);
+                Vector2 uv00 = Blocks.TileUv(tile, 0f, 0f);
+                Vector2 uv11 = Blocks.TileUv(tile, 1f, 1f);
+                Assert.Greater(uv11.x, uv00.x);
+                Assert.Greater(uv11.y, uv00.y);
+                Assert.GreaterOrEqual(uv00.x, 0f);
+                Assert.LessOrEqual(uv11.x, 1f);
+                Assert.GreaterOrEqual(uv00.y, 0f);
+                Assert.LessOrEqual(uv11.y, 1f);
+            }
+            Assert.AreNotEqual(Blocks.Tile(Blocks.Grass, 1),
+                               Blocks.Tile(Blocks.Grass, 0));
+            Assert.AreNotEqual(Blocks.Tile(Blocks.Log, 1),
+                               Blocks.Tile(Blocks.Log, 0));
+            // Mesher emits one UV per vertex.
+            MeshData mesh = ChunkMesher.Build(
+                (x, y, z) => x == 0 && y == 0 && z == 0
+                    ? Blocks.Grass : Blocks.Air, Vector2Int.zero);
+            Assert.AreEqual(mesh.Vertices.Count, mesh.Uvs.Count);
+            Assert.AreEqual(mesh.Vertices.Count, mesh.Colors.Count);
+        }
+
+        [Test]
+        public void AmbientOcclusionDarkensCorners()
+        {
+            // Lone block: all vertices full AO for their direction.
+            MeshData lone = ChunkMesher.Build(
+                (x, y, z) => x == 0 && y == 0 && z == 0
+                    ? Blocks.Stone : Blocks.Air, Vector2Int.zero);
+            float loneTop = 0f;
+            foreach (Color c in lone.Colors) loneTop = Mathf.Max(loneTop, c.r);
+            Assert.AreEqual(1.0f, loneTop, 0.001f); // top face, no AO
+
+            // Block in an inside corner: some top vertices occluded.
+            MeshData corner = ChunkMesher.Build(
+                (x, y, z) =>
+                    (x == 0 && y == 0 && z == 0) ||
+                    (x == 1 && y == 1 && z == 0) ||
+                    (x == 0 && y == 1 && z == 1)
+                        ? Blocks.Stone : Blocks.Air, Vector2Int.zero);
+            bool anyDark = false;
+            foreach (Color c in corner.Colors)
+                if (c.r < 0.99f && c.r > 0.3f) anyDark = true;
+            Assert.IsTrue(anyDark, "expected AO-darkened vertices");
+        }
+
+        [Test]
         public void BreakTimesMatchGodotParity()
         {
             Assert.AreEqual(0.75f, Blocks.BreakSeconds(Blocks.Dirt));

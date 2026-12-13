@@ -5,8 +5,8 @@ namespace GoodEnoughCraft
 {
     /// <summary>
     /// Culled-face chunk meshing: a face is emitted only where the
-    /// neighbouring block does not hide it. Vertex colours carry the
-    /// graybox palette with a fixed per-direction shade.
+    /// neighbouring block does not hide it. UVs sample the procedural
+    /// texture atlas; vertex colours carry directional shade x AO.
     /// </summary>
     public static class ChunkMesher
     {
@@ -36,6 +36,63 @@ namespace GoodEnoughCraft
             // -Z
             { new Vector3(1,0,0), new Vector3(0,0,0), new Vector3(0,1,0), new Vector3(1,1,0) },
         };
+
+        private static void AddQuad(System.Collections.Generic.List<int> indices,
+                                    int baseIndex, bool flip)
+        {
+            if (!flip)
+            {
+                indices.Add(baseIndex + 0);
+                indices.Add(baseIndex + 1);
+                indices.Add(baseIndex + 2);
+                indices.Add(baseIndex + 0);
+                indices.Add(baseIndex + 2);
+                indices.Add(baseIndex + 3);
+            }
+            else
+            {
+                indices.Add(baseIndex + 1);
+                indices.Add(baseIndex + 2);
+                indices.Add(baseIndex + 3);
+                indices.Add(baseIndex + 1);
+                indices.Add(baseIndex + 3);
+                indices.Add(baseIndex + 0);
+            }
+        }
+
+        private static readonly float[] AoLevels = { 0.42f, 0.62f, 0.80f, 1.0f };
+
+        /// <summary>
+        /// Classic voxel per-vertex AO: occlusion from the two edge
+        /// neighbours and the corner neighbour in the face plane.
+        /// </summary>
+        private static float AmbientOcclusion(
+            Func<int, int, int, byte> getBlock,
+            int x, int y, int z, int face, Vector3 corner)
+        {
+            Vector3Int dir = Dirs[face];
+            int bx = x + dir.x, by = y + dir.y, bz = z + dir.z;
+            // Tangent axes for this face.
+            int axisA = face < 2 ? 2 : 0;       // z for +-X, x otherwise
+            int axisB = face >= 2 && face < 4 ? 2 : 1; // z for +-Y, y else
+            int[] baseCell = { bx, by, bz };
+            float[] cornerArr = { corner.x, corner.y, corner.z };
+            int offA = cornerArr[axisA] > 0.5f ? 1 : -1;
+            int offB = cornerArr[axisB] > 0.5f ? 1 : -1;
+
+            bool Solid(int[] cell) =>
+                Blocks.IsOpaque(getBlock(cell[0], cell[1], cell[2]));
+
+            int[] sideA = (int[])baseCell.Clone(); sideA[axisA] += offA;
+            int[] sideB = (int[])baseCell.Clone(); sideB[axisB] += offB;
+            int[] cornerCell = (int[])baseCell.Clone();
+            cornerCell[axisA] += offA;
+            cornerCell[axisB] += offB;
+            bool s1 = Solid(sideA), s2 = Solid(sideB), sc = Solid(cornerCell);
+            int level = s1 && s2 ? 0 : 3 - ((s1 ? 1 : 0) + (s2 ? 1 : 0) +
+                                            (sc ? 1 : 0));
+            return AoLevels[level];
+        }
 
         private static bool FaceVisible(byte id, byte neighbour)
         {
@@ -67,35 +124,39 @@ namespace GoodEnoughCraft
                     byte neighbour = getBlock(x + dir.x, y + dir.y, z + dir.z);
                     if (!FaceVisible(id, neighbour)) continue;
 
-                    Color color = Blocks.FaceColor(id, FaceKinds[d]);
+                    // Vertex colour is now shading only (texture
+                    // carries the albedo): directional shade x
+                    // per-vertex ambient occlusion.
                     float shade = Shades[d];
-                    color = new Color(color.r * shade, color.g * shade,
-                                      color.b * shade, color.a);
+                    float alpha = Blocks.FaceColor(id, FaceKinds[d]).a;
+                    Vector2Int tile = Blocks.Tile(id, FaceKinds[d]);
                     int baseIndex = data.Vertices.Count;
                     var origin = new Vector3(lx, y, lz);
+                    var ao = new float[4];
                     for (int c = 0; c < 4; c++)
                     {
-                        data.Vertices.Add(origin + Corners[d, c]);
+                        Vector3 corner = Corners[d, c];
+                        data.Vertices.Add(origin + corner);
                         data.Normals.Add(new Vector3(dir.x, dir.y, dir.z));
-                        data.Colors.Add(color);
+                        ao[c] = id == Blocks.Water || id == Blocks.Glass
+                            ? 1f
+                            : AmbientOcclusion(getBlock, x, y, z, d, corner);
+                        float light = shade * ao[c];
+                        data.Colors.Add(new Color(light, light, light, alpha));
+                        float u, v;
+                        if (d < 2) { u = corner.z; v = corner.y; }
+                        else if (d < 4) { u = corner.x; v = corner.z; }
+                        else { u = corner.x; v = corner.y; }
+                        data.Uvs.Add(Blocks.TileUv(tile, u, v));
                     }
+                    // Flip the quad diagonal when AO is anisotropic,
+                    // so interpolation doesn't smear across the face.
+                    bool flip = ao[0] + ao[2] < ao[1] + ao[3];
                     var indices = id == Blocks.Water || id == Blocks.Glass
                         ? data.WaterIndices : data.OpaqueIndices;
-                    indices.Add(baseIndex + 0);
-                    indices.Add(baseIndex + 1);
-                    indices.Add(baseIndex + 2);
-                    indices.Add(baseIndex + 0);
-                    indices.Add(baseIndex + 2);
-                    indices.Add(baseIndex + 3);
+                    AddQuad(indices, baseIndex, flip);
                     if (Blocks.IsSolid(id))
-                    {
-                        data.ColliderIndices.Add(baseIndex + 0);
-                        data.ColliderIndices.Add(baseIndex + 1);
-                        data.ColliderIndices.Add(baseIndex + 2);
-                        data.ColliderIndices.Add(baseIndex + 0);
-                        data.ColliderIndices.Add(baseIndex + 2);
-                        data.ColliderIndices.Add(baseIndex + 3);
-                    }
+                        AddQuad(data.ColliderIndices, baseIndex, flip);
                 }
             }
             return data;

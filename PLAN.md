@@ -20,7 +20,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 |---|---|---|---|
 | 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
 | 2 Graybox Feel | signed off | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy succeeded (run 49080285189, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49080285189); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 2 graybox (click-to-play HUD, hotbar, voxel terrain), not the foundation placeholder | Wade, 2026-12-13: "Loop 2 signed off — start Loop 3" |
-| 3 Content + Game Shell | awaiting signoff | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play | |
+| 3 Content + Game Shell | awaiting signoff (gate FAILED 2026-12-13; fix round built, screenshot-verified, re-test pending) | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play | |
 | 4 Visuals | not started | | |
 | 5 Juice + Audio | not started | | |
 | 6 Broken-Check + Handoff | not started | | |
@@ -36,7 +36,48 @@ States: not started · in progress · awaiting signoff · signed off · skipped 
 
 ## Change list (collect first; build on Wade's confirmation)
 
-(none yet)
+Loop 3 gate FAILED — Wade's feedback verbatim (2026-12-13): "1. Poor. Bad formatting. Missing text. 2. No. 3. Not really. 4. Keep the default. 5. Not really. Flying physics is poor. 6. Formatting is bad. Additions: overall physics and shading and textures are very poor. Buttons don't engage correctly. Digging and placing blocks is clunky. This needs to be fixed."
+
+1. Title/profile flow poor, bad formatting, missing text — fix UI layout/text at all resolutions, screenshot-verified — confirmed (fix round)
+2. Settings not findable/legible — fix — confirmed
+3. Pause/save confidence lacking — visible save confirmation, clearer Continue — confirmed
+4. Auto-jump default: KEEP (desktop off, touch on) — no change
+5. Day/night + flashlight + caves not working as expected; flying physics poor — fix — confirmed
+6. Green bar on Home = bad formatting — identify and fix — confirmed
+7. Overall physics, shading, textures very poor — textures pulled forward from Loop 4 (procedural atlas), shading + physics overhaul — confirmed
+8. Buttons don't engage correctly — audit raycast blockers, first-click reliability, visible states — confirmed
+9. Digging/placing clunky — responsiveness/feedback fix — confirmed
+
+Fix round built 2026-12-13 (awaiting Wade re-test; Loop 4 NOT started).
+Root causes found by before/after screenshots at 1920x1080, 1280x720,
+720x1280 portrait, 1024x600 (ScreenshotHarness, -gec-shots):
+- UI columns double-counted width (stretch anchors + sizeDelta), so
+  every panel's content overflowed and text clipped off-panel — the
+  "missing text"; the green bar was the Play button with its label
+  pushed off-panel. Button tint was squared (image colour x
+  ColorBlock) = near-black buttons. Fixed layout factory, responsive
+  panels, auto-height dialogs, visible scrollbar, raycast audit
+  (labels/toast no longer block), click proof Start->Home logged.
+- Day/night + flashlight never applied: shader globals were declared
+  in Properties, so material copies shadowed SetGlobal values (night
+  terrain pixel-identical to noon). Removed from Properties; night
+  and flashlight cone verified in screenshots.
+- Textures pulled forward: Godot procedural atlas (tools/make_atlas.py)
+  in Resources, per-face tiles, point filtering, atlas hotbar +
+  held-block viewmodel with swing; directional shade x per-vertex AO
+  in mesher (quad-flip), double diffuse removed.
+- Physics: fly/walk/swim acceleration+damping (frame-rate independent),
+  normalized diagonals, no step-snap while flying, jump buffer+coyote,
+  sprint FOV kick, wall-velocity kill. Auto-jump default unchanged.
+- Digging/placing: 10-stage procedural crack overlay, place repeat
+  0.22s, thicker outline, interactor update order after player.
+- Pause/save: Continue shows profile/world/slot + last saved time;
+  Save now toast names the session; "Save & quit to title".
+- Streaming: time-budgeted chunk builds (6ms/frame) + block-lookup
+  cache. Headless frame times are Xvfb software rendering (no GPU),
+  not representative of WebGL on real hardware.
+- EditMode 32/32 (30 + atlas UV + AO tests); Linux build + screenshot
+  runs exit 0 at all four resolutions.
 
 ## Open questions
 
@@ -54,6 +95,7 @@ States: not started · in progress · awaiting signoff · signed off · skipped 
 
 - 2026-12-12 — Loop 1 Vision: Wade approved as written ("Approve the vision as written — create the repo").
 - 2026-12-13 — Loop 2 Graybox Feel: Wade signed off ("Loop 2 signed off — start Loop 3").
+- 2026-12-13 — Loop 3 gate FAILED (see change list); fix round ordered, Loop 4 not started. Auto-jump default kept per Wade.
 
 ## Known issues / deferred
 

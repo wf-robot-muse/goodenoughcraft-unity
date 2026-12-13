@@ -89,16 +89,36 @@ namespace GoodEnoughCraft
             return blocks;
         }
 
-        public void UnloadChunk(Vector2Int coord) => _chunks.Remove(coord);
+        public void UnloadChunk(Vector2Int coord)
+        {
+            _chunks.Remove(coord);
+            if (_cacheCoord == coord) _cacheBlocks = null;
+        }
 
         public List<Vector2Int> LoadedCoords() => new List<Vector2Int>(_chunks.Keys);
+
+        private Vector2Int _cacheCoord = new Vector2Int(int.MaxValue, 0);
+        private byte[] _cacheBlocks;
 
         public byte GetBlock(int x, int y, int z)
         {
             if (y < 0) return Blocks.Stone;
             if (y >= TerrainGenerator.WorldHeight) return Blocks.Air;
             Vector2Int coord = ChunkCoordOf(x, z);
-            if (!_chunks.TryGetValue(coord, out byte[] blocks)) return Blocks.Air;
+            byte[] blocks;
+            if (coord == _cacheCoord && _cacheBlocks != null)
+                blocks = _cacheBlocks;
+            else
+            {
+                if (!_chunks.TryGetValue(coord, out blocks))
+                {
+                    _cacheCoord = coord;
+                    _cacheBlocks = null;
+                    return Blocks.Air;
+                }
+                _cacheCoord = coord;
+                _cacheBlocks = blocks;
+            }
             int lx = x - coord.x * TerrainGenerator.ChunkSize;
             int lz = z - coord.y * TerrainGenerator.ChunkSize;
             return blocks[TerrainGenerator.Index(lx, y, lz)];

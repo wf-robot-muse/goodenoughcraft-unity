@@ -10,10 +10,11 @@ namespace GoodEnoughCraft
     /// triggers are exactly one press = one block (Godot v0.2.1).
     /// Touch: tap places at the tap point, hold mines under finger.
     /// </summary>
+    [DefaultExecutionOrder(10)] // after PlayerController look/move
     public sealed class BlockInteractor : MonoBehaviour
     {
         private const float BreakDelay = 0.25f;
-        private const float PlaceRepeat = 0.30f;
+        private const float PlaceRepeat = 0.22f;
 
         public int SelectedSlot { get; private set; }
         public byte SelectedBlock => Blocks.Hotbar[SelectedSlot];
@@ -37,6 +38,13 @@ namespace GoodEnoughCraft
         private bool _padPlaceHeld;
         private bool _padMineArmed;
         private Material _highlightMaterial;
+        private Material _crackStageMaterial;
+        private Texture2D[] _crackStages;
+        private GameObject _heldBlock;
+        private MeshFilter _heldFilter;
+        private Mesh _heldMesh;
+        private int _heldSlot = -1;
+        private float _swing; // 0..1 place/mine swing animation
 
         public void Init(VoxelWorld world, PlayerController player,
                          Material lineMaterial, Material crackMaterial)
@@ -68,11 +76,144 @@ namespace GoodEnoughCraft
             _crackOverlay.transform.localScale = Vector3.one * 1.002f;
             _crackOverlay.SetActive(false);
             _outline.SetActive(false);
+            BuildCrackStages(crackMaterial);
+            BuildHeldBlock();
         }
 
         private void OnDestroy()
         {
             if (_highlightMaterial != null) Destroy(_highlightMaterial);
+            if (_crackStageMaterial != null) Destroy(_crackStageMaterial);
+            if (_heldMesh != null) Destroy(_heldMesh);
+            if (_crackStages != null)
+                foreach (Texture2D tex in _crackStages)
+                    if (tex != null) Destroy(tex);
+        }
+
+        /// <summary>
+        /// Procedural crack textures (10 stages): dark branching
+        /// lines that spread with mining progress, replacing the
+        /// flat dark overlay that read as no feedback.
+        /// </summary>
+        private void BuildCrackStages(Material baseMaterial)
+        {
+            _crackStages = new Texture2D[10];
+            var rng = new System.Random(20261213);
+            // Fixed crack polylines from centre; stage reveals more.
+            var lines = new System.Collections.Generic.List<(int, int)>[14];
+            for (int i = 0; i < lines.Length; i++)
+            {
+                lines[i] = new System.Collections.Generic.List<(int, int)>();
+                double angle = rng.NextDouble() * System.Math.PI * 2;
+                double x = 16, y = 16;
+                for (int step = 0; step < 18; step++)
+                {
+                    lines[i].Add(((int)x, (int)y));
+                    angle += (rng.NextDouble() - 0.5) * 0.9;
+                    x += System.Math.Cos(angle) * 1.4;
+                    y += System.Math.Sin(angle) * 1.4;
+                    if (x < 1 || x > 30 || y < 1 || y > 30) break;
+                }
+            }
+            for (int stage = 0; stage < 10; stage++)
+            {
+                var tex = new Texture2D(32, 32, TextureFormat.RGBA32, false)
+                {
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                };
+                var pixels = new Color32[32 * 32];
+                int lineCount = 2 + stage * 12 / 9;
+                float reveal = 0.25f + 0.75f * stage / 9f;
+                for (int i = 0; i < lineCount && i < lines.Length; i++)
+                {
+                    var line = lines[i];
+                    int steps = System.Math.Max(1,
+                        (int)(line.Count * reveal));
+                    for (int s = 0; s < steps; s++)
+                    {
+                        (int px, int py) = line[s];
+                        for (int dy = 0; dy <= (stage > 6 ? 1 : 0); dy++)
+                        for (int dx = 0; dx <= (stage > 6 ? 1 : 0); dx++)
+                        {
+                            int xx = px + dx, yy = py + dy;
+                            if (xx >= 0 && xx < 32 && yy >= 0 && yy < 32)
+                                pixels[yy * 32 + xx] =
+                                    new Color32(10, 8, 6, 235);
+                        }
+                    }
+                }
+                tex.SetPixels32(pixels);
+                tex.Apply();
+                _crackStages[stage] = tex;
+            }
+            _crackStageMaterial = new Material(baseMaterial)
+            {
+                color = Color.white,
+            };
+            _crackStageMaterial.renderQueue = 3001;
+            _crackOverlay.GetComponent<MeshRenderer>().sharedMaterial =
+                _crackStageMaterial;
+        }
+
+        /// <summary>
+        /// Held-block viewmodel with atlas textures + swing, so
+        /// mining/placing has visible hand feedback (Godot parity
+        /// issue #15, pulled into the fix round).
+        /// </summary>
+        private void BuildHeldBlock()
+        {
+            _heldBlock = new GameObject("HeldBlock");
+            _heldBlock.transform.SetParent(_player.Eye.transform, false);
+            _heldBlock.transform.localPosition =
+                new Vector3(0.60f, -0.52f, -0.85f);
+            _heldBlock.transform.localRotation =
+                Quaternion.Euler(8f, -24f, 0f);
+            _heldBlock.transform.localScale = Vector3.one * 0.30f;
+            _heldFilter = _heldBlock.AddComponent<MeshFilter>();
+            var renderer = _heldBlock.AddComponent<MeshRenderer>();
+            Shader shader = Resources.Load<Shader>("GrayboxVertexColor");
+            var material = new Material(shader);
+            Texture2D atlas = Resources.Load<Texture2D>("atlas");
+            if (atlas != null) material.mainTexture = atlas;
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode =
+                UnityEngine.Rendering.ShadowCastingMode.Off;
+            RefreshHeldBlock();
+        }
+
+        private void RefreshHeldBlock()
+        {
+            if (_heldSlot == SelectedSlot && _heldMesh != null) return;
+            _heldSlot = SelectedSlot;
+            byte id = SelectedBlock;
+            var verts = new System.Collections.Generic.List<Vector3>();
+            var norms = new System.Collections.Generic.List<Vector3>();
+            var cols = new System.Collections.Generic.List<Color>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var tris = new System.Collections.Generic.List<int>();
+            // Reuse the mesher on a lone block, then recentre.
+            MeshData data = ChunkMesher.Build(
+                (x, y, z) => x == 0 && y == 0 && z == 0 ? id : Blocks.Air,
+                Vector2Int.zero);
+            for (int i = 0; i < data.Vertices.Count; i++)
+            {
+                verts.Add(data.Vertices[i] - Vector3.one * 0.5f);
+                norms.Add(data.Normals[i]);
+                cols.Add(Color.white);
+                uvs.Add(data.Uvs[i]);
+            }
+            tris.AddRange(data.OpaqueIndices);
+            tris.AddRange(data.WaterIndices);
+            if (_heldMesh != null) Destroy(_heldMesh);
+            _heldMesh = new Mesh { name = "HeldBlock" };
+            _heldMesh.SetVertices(verts);
+            _heldMesh.SetNormals(norms);
+            _heldMesh.SetColors(cols);
+            _heldMesh.SetUVs(0, uvs);
+            _heldMesh.SetTriangles(tris, 0);
+            _heldMesh.RecalculateBounds();
+            _heldFilter.sharedMesh = _heldMesh;
         }
 
         public void SetSelectedSlot(int slot) =>
@@ -81,7 +222,7 @@ namespace GoodEnoughCraft
         private static GameObject BuildOutline(Material material)
         {
             var root = new GameObject("TargetOutline");
-            const float t = 0.02f;
+            const float t = 0.03f;
             const float s = 1.004f;
             var edges = new (Vector3 pos, Vector3 scale)[]
             {
@@ -229,9 +370,29 @@ namespace GoodEnoughCraft
             }
             _crackOverlay.SetActive(_mining && MineProgress > 0f);
             if (_crackOverlay.activeSelf)
+            {
                 _crackOverlay.transform.position =
                     new Vector3(_mineTarget.x, _mineTarget.y, _mineTarget.z) +
                     Vector3.one * 0.5f;
+                int stage = Mathf.Clamp(
+                    Mathf.FloorToInt(MineProgress * 10f), 0, 9);
+                _crackStageMaterial.mainTexture = _crackStages[stage];
+            }
+            RefreshHeldBlock();
+            // Swing: continuous while mining, one-shot on place.
+            if (_mining)
+                _swing = Mathf.Repeat(_swing + Time.deltaTime / 0.30f, 1f);
+            else
+                _swing = Mathf.Max(0f, _swing - Time.deltaTime / 0.18f);
+            if (_heldBlock != null)
+            {
+                float swingAngle = -Mathf.Sin(_swing * Mathf.PI) * 55f;
+                _heldBlock.transform.localRotation =
+                    Quaternion.Euler(8f + swingAngle, -24f, 0f);
+                _heldBlock.transform.localPosition = new Vector3(
+                    0.60f, -0.52f - Mathf.Sin(_swing * Mathf.PI) * 0.08f,
+                    -0.85f);
+            }
 
             // Placing: mouse/key hold repeat, pad one-press, touch tap.
             bool placeHeld =
@@ -266,6 +427,7 @@ namespace GoodEnoughCraft
             {
                 _world.SetBlockAndRemesh(cell.x, cell.y, cell.z, SelectedBlock);
                 OnEdit?.Invoke();
+                _swing = 0.15f; // place swing
                 return true;
             }
             return false;

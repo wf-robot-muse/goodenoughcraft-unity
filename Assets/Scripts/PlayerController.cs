@@ -39,6 +39,9 @@ namespace GoodEnoughCraft
         private float _yaw;
         private float _pitch;
         private float _verticalVelocity;
+        private Vector3 _velocity;      // smoothed horizontal/fly velocity
+        private float _jumpBufferUntil;
+        private float _coyoteUntil;
         private Vector3 _spawn;
 
         public void Init(VoxelWorld world, Vector3 spawn)
@@ -52,8 +55,8 @@ namespace GoodEnoughCraft
             _controller.height = 1.8f;
             _controller.center = new Vector3(0f, 0.9f, 0f);
             _controller.stepOffset = 1.05f; // one-block auto-step
-            _controller.slopeLimit = 45f;
-            _controller.skinWidth = 0.08f;
+            _controller.slopeLimit = 50f;
+            _controller.skinWidth = 0.05f;
 
             var eyeGo = new GameObject("Eye");
             eyeGo.transform.SetParent(transform, false);
@@ -113,7 +116,13 @@ namespace GoodEnoughCraft
         {
             Flying = flying;
             _verticalVelocity = 0f;
+            if (!flying) _velocity.y = 0f;
         }
+
+        /// <summary>Frame-rate independent exponential damping.</summary>
+        private static Vector3 Damp(Vector3 current, Vector3 target,
+                                    float lambda, float dt) =>
+            Vector3.Lerp(current, target, 1f - Mathf.Exp(-lambda * dt));
 
         /// <summary>Restore saved transform/state (slot load).</summary>
         public void RestoreState(Vector3 position, float yaw, float pitch,
@@ -127,6 +136,8 @@ namespace GoodEnoughCraft
             if (Eye != null)
                 Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
             if (_controller != null) _controller.enabled = true;
+            _velocity = Vector3.zero;
+            _verticalVelocity = 0f;
             SetFlying(flying);
             SetFlashlight(flashlight);
         }
@@ -200,6 +211,7 @@ namespace GoodEnoughCraft
             Vector2 moveInput = InputPoller.MoveAxes();
             if (TouchState.MoveAxes != Vector2.zero)
                 moveInput = TouchState.MoveAxes;
+            if (moveInput.magnitude > 1f) moveInput.Normalize();
             Vector3 wish = transform.right * moveInput.x +
                            transform.forward * moveInput.y;
             bool sprint = InputPoller.Held("sprint") || TouchState.Sprint;
@@ -208,52 +220,98 @@ namespace GoodEnoughCraft
             bool flyDown = InputPoller.Held("fly_down") || TouchState.DownHeld;
             bool autoJump = settings != null &&
                             settings.AutoJumpEffective(touchActive);
-            // Auto-jump setting genuinely controls one-block step-up:
-            // on = smooth auto-step, off = jump required (Godot
-            // parity; desktop default off, touch default on).
-            _controller.stepOffset = autoJump ? 1.05f : 0.3f;
+            // Auto-jump setting genuinely controls one-block step-up
+            // (Godot parity; desktop default off, touch on — Wade
+            // confirmed keep at the Loop 3 gate). While flying the
+            // step offset is zero so flight never snaps up ledges.
+            _controller.stepOffset = Flying ? 0f : autoJump ? 1.02f : 0.3f;
+
+            float dt = Mathf.Min(Time.deltaTime, 0.1f);
+            if (InputPoller.Pressed("jump") || TouchState.JumpHeld)
+                _jumpBufferUntil = Time.time + 0.15f;
+            if (_controller.isGrounded)
+                _coyoteUntil = Time.time + 0.12f;
 
             Vector3 velocity;
             if (Flying)
             {
+                // Smooth flight: accelerate/damp toward the target
+                // velocity instead of instant start/stop at 22 m/s
+                // (Loop 3 gate: "flying physics is poor").
+                float flySpeed = sprint ? FlySpeed * 1.6f : FlySpeed;
                 float vertical = (flyUp ? 1f : 0f) - (flyDown ? 1f : 0f);
-                velocity = wish * FlySpeed + Vector3.up * (vertical * FlySpeed);
+                Vector3 target = wish * flySpeed +
+                                 Vector3.up * (vertical * flySpeed * 0.75f);
+                _velocity = Damp(_velocity, target, 5.5f, dt);
+                velocity = _velocity;
                 _verticalVelocity = 0f;
             }
             else
             {
                 bool inWater = InWater();
+                float speed = sprint ? SprintSpeed : WalkSpeed;
+                if (inWater) speed *= 0.55f; // Godot parity
+                // Grounded: snappy but not instant. Air: limited
+                // authority so jumps keep their arc.
+                float lambda = _controller.isGrounded ? 16f
+                             : inWater ? 6f : 3.5f;
+                Vector3 horizontal = Damp(
+                    new Vector3(_velocity.x, 0f, _velocity.z),
+                    wish * speed, lambda, dt);
+                _velocity.x = horizontal.x;
+                _velocity.z = horizontal.z;
+
                 if (_controller.isGrounded && _verticalVelocity < 0f)
                     _verticalVelocity = -2f;
                 if (inWater)
                 {
-                    _verticalVelocity = jump
-                        ? 4.5f
-                        : Mathf.Max(_verticalVelocity -
-                                    Gravity * 0.25f * Time.deltaTime, -4f);
+                    float targetY = jump ? 4.5f : -2.5f;
+                    _verticalVelocity = Mathf.Lerp(_verticalVelocity,
+                        targetY, 1f - Mathf.Exp(-6f * dt));
                 }
                 else
                 {
-                    bool wantJump = jump ||
-                        (autoJump && moveInput.sqrMagnitude > 0.01f &&
-                         BlockedAhead(wish));
-                    if (_controller.isGrounded && wantJump)
+                    bool bufferedJump = Time.time <= _jumpBufferUntil &&
+                                        Time.time <= _coyoteUntil;
+                    bool autoHop = autoJump && _controller.isGrounded &&
+                                   moveInput.sqrMagnitude > 0.01f &&
+                                   BlockedAhead(wish);
+                    if (bufferedJump || autoHop)
+                    {
                         _verticalVelocity = JumpVelocity;
+                        _jumpBufferUntil = 0f;
+                        _coyoteUntil = 0f;
+                    }
                     else
                         _verticalVelocity = Mathf.Max(
-                            _verticalVelocity - Gravity * Time.deltaTime,
+                            _verticalVelocity - Gravity * dt,
                             -MaxFallSpeed);
                 }
-                float speed = sprint ? SprintSpeed : WalkSpeed;
-                if (inWater) speed *= 0.55f; // Godot parity
-                velocity = wish * speed + Vector3.up * _verticalVelocity;
+                velocity = new Vector3(_velocity.x, _verticalVelocity,
+                                       _velocity.z);
             }
 
             // Substep so a frame hitch cannot tunnel through blocks.
-            float dt = Mathf.Min(Time.deltaTime, 0.1f);
             int steps = Mathf.Max(1, Mathf.CeilToInt(velocity.magnitude * dt / 0.4f));
             for (int i = 0; i < steps; i++)
                 _controller.Move(velocity * (dt / steps));
+            // Killed by a wall/floor: don't keep pushing velocity
+            // into it (prevents jitter and stored-up launches).
+            if ((_controller.collisionFlags & CollisionFlags.Sides) != 0 &&
+                !Flying)
+            {
+                _velocity.x *= 0.5f;
+                _velocity.z *= 0.5f;
+            }
+            if ((_controller.collisionFlags & CollisionFlags.Above) != 0 &&
+                _verticalVelocity > 0f)
+                _verticalVelocity = 0f;
+
+            // Sprint/fly FOV kick for speed feedback.
+            float targetFov = sprint && moveInput.sqrMagnitude > 0.01f
+                ? 82f : 75f;
+            Eye.fieldOfView = Mathf.Lerp(Eye.fieldOfView, targetFov,
+                                         1f - Mathf.Exp(-8f * dt));
 
             if (transform.position.y < -8f) Respawn();
             if (FlashlightOn) UpdateFlashlightGlobals();

@@ -24,10 +24,23 @@ namespace GoodEnoughCraft
         private const int MaxZipEntries = 10000;
         private const long MaxZipEntryBytes = 64L * 1024 * 1024;
         private const long MaxZipTotalBytes = 256L * 1024 * 1024;
-        private const int MaxEdits = 2000000;
+        // Aligned with the load cap below: compact-JSON edits are
+        // ~35 bytes each, so 500k edits ≈ 18 MB, safely under the
+        // 32 MB per-file load cap. (Was 2M pretty-printed, which hit
+        // the load cap at ~600k and then loaded as empty.)
+        private const int MaxEdits = 500000;
+        private const long MaxJsonBytes = 32L * 1024 * 1024;
+        private const long MaxManifestBytes = 64L * 1024;
 
         public string Root { get; }
         public string LastError { get; private set; } = "";
+
+        // Files that exist but failed to parse. A later save over one
+        // of these quarantines it to "<name>.corrupt-<timestamp>"
+        // first, so corrupt-but-recoverable data is never silently
+        // overwritten (orphaning profiles/worlds/slots).
+        private readonly HashSet<string> _corruptPaths =
+            new HashSet<string>(StringComparer.Ordinal);
 
         public ProfileStore(string root)
         {
@@ -78,7 +91,16 @@ namespace GoodEnoughCraft
                     if (sb.Length >= 48) break;
                 }
             string name = sb.ToString().Trim('_', '-', '.');
-            return name.Length == 0 ? "slot" : name;
+            if (name.Length == 0) return "slot";
+            // Reserved Windows device names cannot be directories.
+            string upper = name.ToUpperInvariant();
+            if (upper == "CON" || upper == "PRN" || upper == "AUX" ||
+                upper == "NUL" ||
+                (upper.Length == 4 &&
+                 (upper.StartsWith("COM") || upper.StartsWith("LPT")) &&
+                 upper[3] >= '1' && upper[3] <= '9'))
+                name += "-slot";
+            return name;
         }
 
         /// <summary>Numeric seed parses as-is; text seed hashes (FNV-1a).</summary>
@@ -140,28 +162,83 @@ namespace GoodEnoughCraft
             try
             {
                 if (!File.Exists(path)) return null;
+                if (new FileInfo(path).Length > MaxJsonBytes)
+                {
+                    LastError = "Save file too large: " + Path.GetFileName(path);
+                    _corruptPaths.Add(path);
+                    return null;
+                }
                 string text = File.ReadAllText(path);
-                if (text.Length > 32 * 1024 * 1024) { LastError = "Save file too large: " + path; return null; }
                 T value = JsonUtility.FromJson<T>(text);
-                if (value == null) LastError = "Corrupt save file: " + Path.GetFileName(path);
+                if (value == null)
+                {
+                    LastError = "Corrupt save file: " + Path.GetFileName(path);
+                    _corruptPaths.Add(path);
+                }
+                else _corruptPaths.Remove(path);
                 return value;
             }
             catch (Exception e)
             {
                 LastError = "Could not read " + Path.GetFileName(path) + ": " + e.Message;
+                _corruptPaths.Add(path);
                 return null;
             }
         }
 
-        private bool SaveJson(string path, object value)
+        /// <summary>
+        /// Preserve a corrupt file as "<name>.corrupt-<timestamp>"
+        /// instead of overwriting it. Returns the backup path or "".
+        /// </summary>
+        public string QuarantineCorrupt(string path)
+        {
+            if (path == null || !_corruptPaths.Contains(path) ||
+                !File.Exists(path))
+                return "";
+            try
+            {
+                string stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+                string backup = path + ".corrupt-" + stamp;
+                int n = 2;
+                while (File.Exists(backup))
+                    backup = path + ".corrupt-" + stamp + "-" + n++;
+                File.Move(path, backup);
+                _corruptPaths.Remove(path);
+                return backup;
+            }
+            catch (Exception e)
+            {
+                LastError = "Could not preserve corrupt file " +
+                            Path.GetFileName(path) + ": " + e.Message;
+                return "";
+            }
+        }
+
+        public void LastErrorClear() => LastError = "";
+
+        public bool IsCorrupt(string path) =>
+            path != null && _corruptPaths.Contains(path);
+
+        private bool SaveJson(string path, object value, bool pretty = true)
         {
             try
             {
+                // Never silently overwrite a file that failed to load.
+                QuarantineCorrupt(path);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 string tmp = path + ".tmp";
-                File.WriteAllText(tmp, JsonUtility.ToJson(value, true));
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
+                File.WriteAllText(tmp, JsonUtility.ToJson(value, pretty));
+                if (File.Exists(path))
+                {
+                    try { File.Replace(tmp, path, null); }
+                    catch
+                    {
+                        // Some filesystems (WebGL) lack Replace.
+                        File.Delete(path);
+                        File.Move(tmp, path);
+                    }
+                }
+                else File.Move(tmp, path);
                 return true;
             }
             catch (Exception e)
@@ -320,26 +397,21 @@ namespace GoodEnoughCraft
             return result;
         }
 
-        /// <summary>Create (or return existing) slot; returns safe name.</summary>
+        /// <summary>
+        /// Create (or return existing) slot; returns safe name. A name
+        /// differing only by case returns the existing slot (same
+        /// directory on case-insensitive filesystems). Names that
+        /// sanitize to the same string intentionally resume the same
+        /// slot — stable and predictable.
+        /// </summary>
         public string EnsureSlot(string userId, string worldId, string rawName)
         {
             string name = SanitizeSlotName(rawName);
-            List<string> existing = ListSlots(userId, worldId);
-            if (!existing.Contains(name))
-            {
-                // A differently-typed name that sanitizes to an existing
-                // slot gets a suffix instead of silently sharing it,
-                // unless the raw name already was the safe name.
-                if (rawName != null && rawName.Trim() != name)
-                {
-                    int n = 2;
-                    while (existing.Contains(name + "-" + n)) n++;
-                    // Only suffix on true collision with a different raw
-                    // intent is unknowable; keep it simple and stable:
-                    // first creation uses the plain sanitized name.
-                }
-                Directory.CreateDirectory(SlotDir(userId, worldId, name));
-            }
+            foreach (string existing in ListSlots(userId, worldId))
+                if (string.Equals(existing, name,
+                                  StringComparison.OrdinalIgnoreCase))
+                    return existing;
+            Directory.CreateDirectory(SlotDir(userId, worldId, name));
             return name;
         }
 
@@ -409,7 +481,8 @@ namespace GoodEnoughCraft
         // ---------------------------------------------------------- slot save
 
         public bool SaveSlot(string userId, WorldInfo world, string slot,
-                             string userName, SlotSaveData data)
+                             string userName, SlotSaveData data,
+                             bool writeEdits = true)
         {
             if (!IsSafeId(userId) || world == null || !IsSafeId(world.id) ||
                 SanitizeSlotName(slot) != slot || data == null)
@@ -420,20 +493,30 @@ namespace GoodEnoughCraft
             string dir = SlotDir(userId, world.id, slot);
             Directory.CreateDirectory(dir);
             var edits = new EditList();
+            bool truncated = false;
             if (data.Edits != null)
                 foreach (BlockEdit e in data.Edits)
                 {
                     if (e == null || e.y < 0 || e.y >= TerrainGenerator.WorldHeight)
                         continue;
                     if (e.id < 0 || e.id > Blocks.Cactus) continue;
+                    if (edits.edits.Count >= MaxEdits) { truncated = true; break; }
                     edits.edits.Add(e);
-                    if (edits.edits.Count >= MaxEdits) break;
                 }
+            if (truncated)
+                LastError = "Edit list capped at " + MaxEdits +
+                            " edits; the oldest build state beyond that " +
+                            "was not saved.";
             PlayerState player = data.Player ?? new PlayerState();
             player.selectedSlot = Math.Max(0, Math.Min(9, player.selectedSlot));
             player.timeOfDay = float.IsNaN(player.timeOfDay)
                 ? 0.5f : Math.Max(0f, Math.Min(1f, player.timeOfDay));
-            bool ok = SaveJson(Path.Combine(dir, "edits.json"), edits);
+            // Autosave with no block changes skips rewriting the
+            // (potentially large) edits file entirely.
+            string editsPath = Path.Combine(dir, "edits.json");
+            bool ok = true;
+            if (writeEdits || !File.Exists(editsPath))
+                ok = SaveJson(editsPath, edits, pretty: false);
             ok &= SaveJson(Path.Combine(dir, "player.json"), player);
             ok &= SaveJson(Path.Combine(dir, "manifest.json"), new SlotManifest
             {
@@ -462,6 +545,9 @@ namespace GoodEnoughCraft
             }
             string dir = SlotDir(userId, worldId, slot);
             EditList edits = LoadJson<EditList>(Path.Combine(dir, "edits.json"));
+            if (edits == null &&
+                IsCorrupt(Path.Combine(dir, "edits.json")))
+                data.LoadFailed = true;
             if (edits?.edits != null)
                 foreach (BlockEdit e in edits.edits)
                 {
@@ -474,6 +560,9 @@ namespace GoodEnoughCraft
                 }
             PlayerState player = LoadJson<PlayerState>(
                 Path.Combine(dir, "player.json"));
+            if (player == null &&
+                IsCorrupt(Path.Combine(dir, "player.json")))
+                data.LoadFailed = true;
             if (player != null)
             {
                 player.selectedSlot = Math.Max(0, Math.Min(9, player.selectedSlot));
@@ -490,6 +579,21 @@ namespace GoodEnoughCraft
                 data.Player = player;
             }
             return data;
+        }
+
+        /// <summary>
+        /// Preserve corrupt edits/player files of a slot before the
+        /// next save writes fresh ones. Returns true if any file was
+        /// quarantined.
+        /// </summary>
+        public bool QuarantineSlotFiles(string userId, string worldId,
+                                        string slot)
+        {
+            string dir = SlotDir(userId, worldId, slot);
+            bool any = false;
+            any |= QuarantineCorrupt(Path.Combine(dir, "edits.json")).Length > 0;
+            any |= QuarantineCorrupt(Path.Combine(dir, "player.json")).Length > 0;
+            return any;
         }
 
         // ------------------------------------------------------ export/import
@@ -618,10 +722,20 @@ namespace GoodEnoughCraft
                         LastError = "Not a GoodEnoughCraft profile export (no manifest).";
                         return null;
                     }
-                    ExportManifest manifest;
-                    using (var reader = new StreamReader(manifestEntry.Open()))
-                        manifest = JsonUtility.FromJson<ExportManifest>(
-                            reader.ReadToEnd());
+                    if (manifestEntry.Length > MaxManifestBytes)
+                    {
+                        LastError = "Import manifest too large.";
+                        return null;
+                    }
+                    byte[] manifestBytes = ReadEntryCapped(
+                        manifestEntry, MaxManifestBytes);
+                    if (manifestBytes == null)
+                    {
+                        LastError = "Import manifest too large.";
+                        return null;
+                    }
+                    ExportManifest manifest = JsonUtility.FromJson<ExportManifest>(
+                        Encoding.UTF8.GetString(manifestBytes));
                     if (manifest == null ||
                         manifest.format != "goodenoughcraft-profile")
                     {
@@ -646,13 +760,6 @@ namespace GoodEnoughCraft
                             DeleteDirSafe(destBase);
                             return null;
                         }
-                        total += entry.Length;
-                        if (total > MaxZipTotalBytes)
-                        {
-                            LastError = "Import archive too large.";
-                            DeleteDirSafe(destBase);
-                            return null;
-                        }
                         string dest = Path.GetFullPath(
                             Path.Combine(destBase, rel.Replace('/', Path.DirectorySeparatorChar)));
                         if (!dest.StartsWith(Path.GetFullPath(destBase) +
@@ -663,9 +770,34 @@ namespace GoodEnoughCraft
                             return null;
                         }
                         Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        // Count actual decompressed bytes; the header
+                        // length alone is untrusted.
+                        bool oversize = false;
                         using (Stream input = entry.Open())
                         using (var output = new FileStream(dest, FileMode.Create))
-                            input.CopyTo(output);
+                        {
+                            var buffer = new byte[81920];
+                            long entryBytes = 0;
+                            int read;
+                            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                entryBytes += read;
+                                total += read;
+                                if (entryBytes > MaxZipEntryBytes ||
+                                    total > MaxZipTotalBytes)
+                                {
+                                    oversize = true;
+                                    break;
+                                }
+                                output.Write(buffer, 0, read);
+                            }
+                        }
+                        if (oversize)
+                        {
+                            LastError = "Import archive too large.";
+                            DeleteDirSafe(destBase);
+                            return null;
+                        }
                     }
                     var profile = new ProfileInfo { id = newId, name = name };
                     profiles.Add(profile);
@@ -674,9 +806,12 @@ namespace GoodEnoughCraft
                         DeleteDirSafe(destBase);
                         return null;
                     }
-                    // Ensure a valid settings file exists for the import.
-                    if (!File.Exists(Path.Combine(destBase, "settings.json")))
-                        SaveSettings(newId, new GameSettings());
+                    // Ensure a valid settings file exists for the import,
+                    // and never inherit the source machine's sync
+                    // folder (first save would write a zip there).
+                    GameSettings importedSettings = LoadSettings(newId);
+                    importedSettings.syncFolder = "";
+                    SaveSettings(newId, importedSettings);
                     return profile;
                 }
             }
@@ -685,6 +820,23 @@ namespace GoodEnoughCraft
                 LastError = "Import failed: " + e.Message;
                 DeleteDirSafe(destBase);
                 return null;
+            }
+        }
+
+        /// <summary>Read a zip entry, aborting past the byte cap.</summary>
+        private static byte[] ReadEntryCapped(ZipArchiveEntry entry, long cap)
+        {
+            using (Stream input = entry.Open())
+            using (var output = new MemoryStream())
+            {
+                var buffer = new byte[81920];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (output.Length + read > cap) return null;
+                    output.Write(buffer, 0, read);
+                }
+                return output.ToArray();
             }
         }
 
@@ -710,6 +862,11 @@ namespace GoodEnoughCraft
                 if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
                 {
                     LastError = "Import file not found.";
+                    return null;
+                }
+                if (new FileInfo(zipPath).Length > MaxZipTotalBytes)
+                {
+                    LastError = "Import file too large.";
                     return null;
                 }
                 return ImportProfileBytes(File.ReadAllBytes(zipPath));

@@ -102,6 +102,7 @@ namespace GoodEnoughCraft
 
         public void SelectProfile(string profileId)
         {
+            FlushSettings(); // never lose edits to a profile switch
             SelectedProfileId = profileId;
             LoadSelectedSettings();
         }
@@ -114,18 +115,31 @@ namespace GoodEnoughCraft
         }
 
         private float _settingsFlushAt = -1f;
+        private string _pendingSettingsProfile = "";
+        private GameSettings _pendingSettings;
 
-        /// <summary>Debounced settings save (slider drags).</summary>
+        /// <summary>
+        /// Debounced settings save (slider drags). Captures the
+        /// profile + settings object at edit time, so switching
+        /// profile or pressing Play inside the debounce window
+        /// cannot write the edit to the wrong profile or lose it.
+        /// </summary>
         public void SaveSettings()
         {
+            _pendingSettingsProfile = SelectedProfileId;
+            _pendingSettings = Settings;
             _settingsFlushAt = Time.time + 0.5f;
         }
 
         public void FlushSettings()
         {
             _settingsFlushAt = -1f;
-            if (SelectedProfileId.Length > 0)
-                Store.SaveSettings(SelectedProfileId, Settings);
+            if (_pendingSettings != null &&
+                _pendingSettingsProfile.Length > 0 &&
+                Store.FindProfile(_pendingSettingsProfile) != null)
+                Store.SaveSettings(_pendingSettingsProfile, _pendingSettings);
+            _pendingSettings = null;
+            _pendingSettingsProfile = "";
             WebFileBridge.Sync();
         }
 
@@ -173,7 +187,11 @@ namespace GoodEnoughCraft
 
         private void DestroyPreview()
         {
-            if (_previewRoot != null) Destroy(_previewRoot);
+            if (_previewRoot != null)
+            {
+                _previewRoot.SetActive(false); // no double camera frame
+                Destroy(_previewRoot);
+            }
             _previewRoot = null;
             _previewCamera = null;
         }
@@ -204,6 +222,15 @@ namespace GoodEnoughCraft
 
             SlotSaveData data = Store.LoadSlot(profile.id, world.id, _sessionSlot);
             string loadError = Store.LastError;
+            if (data.LoadFailed)
+            {
+                // Preserve corrupt files before any autosave can
+                // overwrite them with the fallback state.
+                bool preserved = Store.QuarantineSlotFiles(
+                    profile.id, world.id, _sessionSlot);
+                if (preserved)
+                    loadError += " Corrupt file preserved as .corrupt backup.";
+            }
 
             DestroyPreview();
             DestroySession();
@@ -270,7 +297,12 @@ namespace GoodEnoughCraft
 
         private void DestroySession()
         {
-            if (_sessionRoot != null) Destroy(_sessionRoot);
+            PlayerController.ClearFlashlightGlobals();
+            if (_sessionRoot != null)
+            {
+                _sessionRoot.SetActive(false);
+                Destroy(_sessionRoot);
+            }
             _sessionRoot = null;
             _world = null;
             _player = null;
@@ -327,8 +359,13 @@ namespace GoodEnoughCraft
             ApplyDayNight();
         }
 
-        /// <summary>Save edits + player state; sync folder; WebGL sync.</summary>
-        public bool SaveSession(bool showToast)
+        /// <summary>
+        /// Save edits + player state; sync folder; WebGL sync.
+        /// The edits file and sync-folder zip are only rewritten
+        /// when blocks actually changed (or force is set), so the
+        /// 30s autosave stays cheap in large builds.
+        /// </summary>
+        public bool SaveSession(bool showToast, bool force = false)
         {
             if (_sessionProfile == null || _world == null || _player == null)
                 return false;
@@ -349,14 +386,19 @@ namespace GoodEnoughCraft
                     hasState = true,
                 },
             };
+            bool editsChanged = _dirty || force;
+            Store.LastErrorClear();
             bool ok = Store.SaveSlot(_sessionProfile.id, _sessionWorld,
-                                     _sessionSlot, _sessionProfile.name, data);
+                                     _sessionSlot, _sessionProfile.name, data,
+                                     writeEdits: editsChanged);
             if (ok)
             {
                 _dirty = false;
-                if (!WebFileBridge.IsWebGl &&
+                if (editsChanged && !WebFileBridge.IsWebGl &&
                     !string.IsNullOrWhiteSpace(Settings.syncFolder))
                     Store.SyncExport(_sessionProfile.id, Settings.syncFolder);
+                if (Store.LastError.Length > 0)
+                    _ui.Toast(Store.LastError); // e.g. edit-cap truncation
             }
             else if (showToast || _state != State.Playing)
             {
@@ -388,6 +430,11 @@ namespace GoodEnoughCraft
                                         Mathf.Clamp01(elevation * 2f));
             }
             float day = Mathf.Clamp01(elevation * 1.8f + 0.25f);
+            // The graybox shader ignores scene lights; this global
+            // tint is what makes night/caves actually dark and the
+            // flashlight meaningful.
+            Shader.SetGlobalColor("_GecDayTint", Color.Lerp(
+                new Color(0.13f, 0.16f, 0.27f), Color.white, day));
             var sky = Color.Lerp(new Color(0.05f, 0.07f, 0.14f),
                                  new Color(0.62f, 0.78f, 0.90f), day);
             RenderSettings.fogColor = sky;
@@ -447,11 +494,25 @@ namespace GoodEnoughCraft
                     _ui.ShowMessage("Import failed", Store.LastError);
                     return;
                 }
-                SelectProfile(imported.id);
-                AfterDataChange();
-                _ui.Toast("Imported profile '" + imported.name + "'.");
-                _ui.Show(ShellUi.Screen.Manage);
+                AfterImport(imported);
+                if (_state == State.Title)
+                    _ui.Show(ShellUi.Screen.Manage);
             });
+        }
+
+        /// <summary>
+        /// After an import: select the new profile only at the title
+        /// screen — never swap settings under a running/paused
+        /// session.
+        /// </summary>
+        private void AfterImport(ProfileInfo imported)
+        {
+            if (_state == State.Title) SelectProfile(imported.id);
+            AfterDataChange();
+            _ui.Toast(_state == State.Title
+                ? "Imported profile '" + imported.name + "'."
+                : "Imported profile '" + imported.name +
+                  "' (select it from the title screen).");
         }
 
         /// <summary>WebGL file-input callback (jslib SendMessage).</summary>
@@ -459,6 +520,14 @@ namespace GoodEnoughCraft
         {
             try
             {
+                // ~36 MB zip ceiling for the base64 bridge; larger
+                // archives must use a desktop build to import.
+                if (base64 != null && base64.Length > 48 * 1024 * 1024)
+                {
+                    _ui.ShowMessage("Import failed",
+                        "File too large for browser import (36 MB max).");
+                    return;
+                }
                 byte[] bytes = Convert.FromBase64String(base64 ?? "");
                 ProfileInfo imported = Store.ImportProfileBytes(bytes);
                 if (imported == null)
@@ -466,9 +535,7 @@ namespace GoodEnoughCraft
                     _ui.ShowMessage("Import failed", Store.LastError);
                     return;
                 }
-                SelectProfile(imported.id);
-                AfterDataChange();
-                _ui.Toast("Imported profile '" + imported.name + "'.");
+                AfterImport(imported);
                 if (_state == State.Title)
                     _ui.Show(ShellUi.Screen.Manage);
             }
@@ -478,9 +545,17 @@ namespace GoodEnoughCraft
             }
         }
 
+        /// <summary>WebGL file-picker error callback (jslib).</summary>
+        public void OnWebImportError(string message)
+        {
+            _ui.ShowMessage("Import failed",
+                string.IsNullOrEmpty(message) ? "Unknown error." : message);
+        }
+
         // -------------------------------------------------------------- update
 
         private bool _wasPointerLocked;
+        private float _lockedSince = -100f;
 
         private void Update()
         {
@@ -516,8 +591,13 @@ namespace GoodEnoughCraft
                 // press itself may never reach the page; treat lock
                 // loss during mouse play as pause.
                 bool locked = _player != null && _player.PointerLocked;
+                if (locked && !_wasPointerLocked) _lockedSince = Time.time;
+                // Lock loss = Esc in the browser. Grace period: a
+                // rejected relock request (Chrome cooldown after Esc)
+                // flips locked->unlocked immediately and must not
+                // instantly re-pause.
                 if (_wasPointerLocked && !locked &&
-                    !TouchState.Active && !InputPoller.LastInputWasGamepad)
+                    Time.time - _lockedSince > 0.75f)
                     pausePressed = true;
                 _wasPointerLocked = locked;
                 if (pausePressed) PauseGame();
@@ -533,7 +613,14 @@ namespace GoodEnoughCraft
 
         private void OnApplicationPause(bool paused)
         {
-            if (paused && _state == State.Playing) SaveSession(false);
+            if (!paused) return;
+            FlushSettings();
+            if (_state == State.Playing) SaveSession(false);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) FlushSettings();
         }
 
         private void OnApplicationQuit()

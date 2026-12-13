@@ -24,6 +24,11 @@ namespace GoodEnoughCraft
             _white.Apply();
         }
 
+        private void OnDestroy()
+        {
+            if (_white != null) Destroy(_white);
+        }
+
         private static float BaseScale =>
             Mathf.Clamp(Mathf.Min(Screen.height / 720f, Screen.width / 900f),
                         0.6f, 2.2f);
@@ -146,7 +151,8 @@ namespace GoodEnoughCraft
                           helpStyle);
 
                 if (!_player.PointerLocked &&
-                    !InputPoller.LastInputWasGamepad)
+                    InputPoller.LastDevice ==
+                        InputPoller.InputDevice.KeyboardMouse)
                 {
                     Fill(new Rect(0, 0, Screen.width, Screen.height),
                          new Color(0f, 0f, 0f, 0.35f));

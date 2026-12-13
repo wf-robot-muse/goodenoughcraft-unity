@@ -73,12 +73,40 @@ namespace GoodEnoughCraft
 
         private bool InMoveZone(Vector2 pos)
         {
-            // Joystick half, above the hotbar strip.
+            // Joystick half, above the hotbar strip. pos is
+            // bottom-left origin, so the hotbar is at LOW y.
             bool left = LeftHanded;
-            float hotbarTop = Screen.height - 90 * Scale;
-            if (pos.y > hotbarTop) return false; // pos is bottom-left origin
+            if (pos.y < 100 * Scale) return false;
             return left ? pos.x > Screen.width * 0.58f
                         : pos.x < Screen.width * 0.42f;
+        }
+
+        /// <summary>
+        /// Drop all tracked touches and held state (pause, disable,
+        /// session end). A finger lifted while the layer was disabled
+        /// never delivers Ended, so without this the player could
+        /// keep moving/mining with no finger down after resume.
+        /// _seenTouch is kept: the layer stays available.
+        /// </summary>
+        private void ResetTouchTracking()
+        {
+            _joyTouchId = -1;
+            _lookTouchId = -1;
+            _lookDragging = false;
+            _lookMining = false;
+            _buttonTouches.Clear();
+            TouchState.MoveAxes = Vector2.zero;
+            TouchState.Sprint = false;
+            TouchState.JumpHeld = false;
+            TouchState.DownHeld = false;
+            TouchState.Mining = false;
+        }
+
+        private void OnDisable() => ResetTouchTracking();
+
+        private void OnDestroy()
+        {
+            if (_white != null) Destroy(_white);
         }
 
         private void Update()
@@ -87,6 +115,7 @@ namespace GoodEnoughCraft
             Touchscreen screen = Touchscreen.current;
             if (!LayerEnabled || screen == null)
             {
+                ResetTouchTracking();
                 TouchState.Active = false;
                 return;
             }
@@ -98,17 +127,19 @@ namespace GoodEnoughCraft
             if (!_seenTouch) return;
 
             bool jumpHeld = false, downHeld = false;
+            var presentIds = new System.Collections.Generic.HashSet<int>();
             foreach (TouchControl touch in screen.touches)
             {
                 var phase = touch.phase.ReadValue();
                 if (phase == UnityEngine.InputSystem.TouchPhase.None) continue;
                 int id = touch.touchId.ReadValue();
+                presentIds.Add(id);
                 Vector2 pos = touch.position.ReadValue(); // bottom-left origin
                 Vector2 guiPos = new Vector2(pos.x, Screen.height - pos.y);
 
                 if (phase == UnityEngine.InputSystem.TouchPhase.Began)
                 {
-                    InputPoller.LastInputWasTouch = true;
+                    InputPoller.NoteTouch();
                     if (HandleButtonPress(guiPos))
                     {
                         _buttonTouches.Add(id);
@@ -175,6 +206,18 @@ namespace GoodEnoughCraft
                     _buttonTouches.Remove(id);
                 }
             }
+
+            // Prune tracked ids whose touch vanished without an
+            // Ended/Canceled phase (OS gesture, focus loss).
+            if (_joyTouchId >= 0 && !presentIds.Contains(_joyTouchId))
+                _joyTouchId = -1;
+            if (_lookTouchId >= 0 && !presentIds.Contains(_lookTouchId))
+            {
+                _lookTouchId = -1;
+                _lookMining = false;
+                _lookDragging = false;
+            }
+            _buttonTouches.RemoveWhere(id => !presentIds.Contains(id));
 
             // Hold-to-mine: still press past the threshold.
             if (_lookTouchId >= 0 && !_lookDragging &&

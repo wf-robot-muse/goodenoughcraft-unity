@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace GoodEnoughCraft
 {
@@ -36,6 +35,8 @@ namespace GoodEnoughCraft
         private float _placeCooldown;
         private bool _padMineHeld;
         private bool _padPlaceHeld;
+        private bool _padMineArmed;
+        private Material _highlightMaterial;
 
         public void Init(VoxelWorld world, PlayerController player,
                          Material lineMaterial, Material crackMaterial)
@@ -51,6 +52,7 @@ namespace GoodEnoughCraft
             {
                 color = new Color(1f, 1f, 1f, 0.28f),
             };
+            _highlightMaterial = highlightMat;
             highlightMat.renderQueue = 3001;
             hr.sharedMaterial = highlightMat;
             hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -66,6 +68,11 @@ namespace GoodEnoughCraft
             _crackOverlay.transform.localScale = Vector3.one * 1.002f;
             _crackOverlay.SetActive(false);
             _outline.SetActive(false);
+        }
+
+        private void OnDestroy()
+        {
+            if (_highlightMaterial != null) Destroy(_highlightMaterial);
         }
 
         public void SetSelectedSlot(int slot) =>
@@ -163,27 +170,35 @@ namespace GoodEnoughCraft
             _breakCooldown -= Time.deltaTime;
             _placeCooldown -= Time.deltaTime;
 
+            // Gate by spec device, not by action: mouse specs need
+            // pointer lock, key/pad specs work unlocked, so rebinding
+            // mine/place to any device keeps it live.
             bool mouseActive = _player.PointerLocked &&
                                !_player.SuppressMineUntilRelease;
-            bool padMine = PadTriggerHeld(right: true);
-            bool padPlace = PadTriggerHeld(right: false);
+            bool padMine = InputPoller.HeldByCategory(
+                "mine", InputPoller.SpecCategory.Pad);
+            bool padPlace = InputPoller.HeldByCategory(
+                "place", InputPoller.SpecCategory.Pad);
             bool padMinePressed = padMine && !_padMineHeld;
             bool padPlacePressed = padPlace && !_padPlaceHeld;
             _padMineHeld = padMine;
             _padPlaceHeld = padPlace;
+            // One pad press = one block: armed on press, disarmed by
+            // a break or by releasing. Losing the target for a frame
+            // does not disarm.
+            if (padMinePressed) _padMineArmed = true;
+            if (!padMine) _padMineArmed = false;
 
-            // Mining: mouse hold / touch hold (timed), pad press (timed
-            // while held too, but a fresh press is required per block
-            // because break cooldown + press gating below).
-            bool mineHeld = (mouseActive && InputPoller.Held("mine") &&
-                             !IsPadOnlyMine()) ||
-                            TouchState.Mining || padMine;
+            bool mineHeld =
+                (mouseActive && InputPoller.HeldByCategory(
+                    "mine", InputPoller.SpecCategory.Mouse)) ||
+                InputPoller.HeldByCategory(
+                    "mine", InputPoller.SpecCategory.Key) ||
+                TouchState.Mining || padMine;
             RayHit mineHit = TouchState.Mining ? touchHit : CurrentHit;
             bool mineHasTarget = mineHit.Hit &&
                                  mineHit.Normal != Vector3Int.zero;
-            // Gamepad: after a break, require trigger release before
-            // the next block starts (one press = one block).
-            bool padGate = !padMine || padMinePressed || _mining;
+            bool padGate = !padMine || _padMineArmed;
             if (mineHeld && mineHasTarget && mineHit.Block.y > 0 &&
                 _breakCooldown <= 0f && padGate)
             {
@@ -204,6 +219,7 @@ namespace GoodEnoughCraft
                     _mining = false;
                     MineProgress = 0f;
                     _breakCooldown = BreakDelay;
+                    if (padMine) _padMineArmed = false;
                 }
             }
             else
@@ -217,9 +233,13 @@ namespace GoodEnoughCraft
                     new Vector3(_mineTarget.x, _mineTarget.y, _mineTarget.z) +
                     Vector3.one * 0.5f;
 
-            // Placing: mouse hold repeat, pad one-press, touch tap.
-            if (mouseActive && InputPoller.Held("place") && !IsPadOnlyPlace() &&
-                hasTarget && _placeCooldown <= 0f)
+            // Placing: mouse/key hold repeat, pad one-press, touch tap.
+            bool placeHeld =
+                (mouseActive && InputPoller.HeldByCategory(
+                    "place", InputPoller.SpecCategory.Mouse)) ||
+                InputPoller.HeldByCategory(
+                    "place", InputPoller.SpecCategory.Key);
+            if (placeHeld && hasTarget && _placeCooldown <= 0f)
             {
                 if (TryPlace(CurrentHit)) _placeCooldown = PlaceRepeat;
             }
@@ -251,29 +271,5 @@ namespace GoodEnoughCraft
             return false;
         }
 
-        private static bool PadTriggerHeld(bool right)
-        {
-            Gamepad pad = Gamepad.current;
-            if (pad == null) return false;
-            // Respect a rebound trigger: if mine/place no longer maps
-            // to this trigger, the generic Held() path covers it.
-            string action = right ? "mine" : "place";
-            string spec = right ? "pad:RightTrigger" : "pad:LeftTrigger";
-            bool mapped = Bindings.EffectiveSpecs(InputPoller.Settings, action)
-                                  .Contains(spec);
-            if (!mapped) return false;
-            return right ? pad.rightTrigger.isPressed
-                         : pad.leftTrigger.isPressed;
-        }
-
-        // When mine/place is bound only to pad specs, Held() would
-        // double-count the trigger; the pad path above owns it.
-        private static bool IsPadOnlyMine() => IsPadOnly("mine");
-        private static bool IsPadOnlyPlace() => IsPadOnly("place");
-        private static bool IsPadOnly(string action)
-        {
-            var specs = Bindings.EffectiveSpecs(InputPoller.Settings, action);
-            return specs.Count > 0 && specs.TrueForAll(Bindings.IsPadSpec);
-        }
     }
 }

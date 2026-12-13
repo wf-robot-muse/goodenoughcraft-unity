@@ -1,10 +1,19 @@
 mergeInto(LibraryManager.library, {
   GEC_SyncFs: function () {
-    if (typeof FS !== 'undefined' && FS.syncfs) {
-      FS.syncfs(false, function (err) {
-        if (err) console.warn('GoodEnoughCraft FS sync failed', err);
-      });
-    }
+    if (typeof FS === 'undefined' || !FS.syncfs) return;
+    // Coalesce overlapping syncs: one in flight, at most one queued.
+    if (window.__gecSyncing) { window.__gecSyncQueued = true; return; }
+    window.__gecSyncing = true;
+    var done = function (err) {
+      if (err) console.warn('GoodEnoughCraft FS sync failed', err);
+      window.__gecSyncing = false;
+      if (window.__gecSyncQueued) {
+        window.__gecSyncQueued = false;
+        window.__gecSyncing = true;
+        FS.syncfs(false, done);
+      }
+    };
+    FS.syncfs(false, done);
   },
   GEC_DownloadFile: function (namePtr, base64Ptr) {
     var name = UTF8ToString(namePtr);
@@ -26,9 +35,25 @@ mergeInto(LibraryManager.library, {
     var input = document.createElement('input');
     input.type = 'file';
     input.accept = '.zip,application/zip';
+    input.style.display = 'none';
+    // Append to the DOM: some browsers (Safari) ignore click() on a
+    // detached file input.
+    document.body.appendChild(input);
+    var cleanup = function () {
+      if (input.parentNode) input.parentNode.removeChild(input);
+    };
     input.onchange = function () {
-      if (!input.files || input.files.length === 0) return;
+      if (!input.files || input.files.length === 0) { cleanup(); return; }
       var file = input.files[0];
+      cleanup();
+      // Base64 bridge ceiling; keep in step with GameApp.
+      if (file.size > 36 * 1024 * 1024) {
+        if (typeof SendMessage === 'function') {
+          SendMessage('GameApp', 'OnWebImportError',
+            'File too large for browser import (36 MB max).');
+        }
+        return;
+      }
       var reader = new FileReader();
       reader.onload = function () {
         var bytes = new Uint8Array(reader.result);
@@ -43,6 +68,12 @@ mergeInto(LibraryManager.library, {
           SendMessage('GameApp', 'OnWebImportBase64', base64);
         } else if (typeof unityInstance !== 'undefined' && unityInstance) {
           unityInstance.SendMessage('GameApp', 'OnWebImportBase64', base64);
+        }
+      };
+      reader.onerror = function () {
+        if (typeof SendMessage === 'function') {
+          SendMessage('GameApp', 'OnWebImportError',
+            'Could not read the selected file.');
         }
       };
       reader.readAsArrayBuffer(file);

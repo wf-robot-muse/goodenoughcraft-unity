@@ -81,7 +81,33 @@ namespace GoodEnoughCraft
         {
             FlashlightOn = on;
             if (_flashlight != null) _flashlight.enabled = on;
+            UpdateFlashlightGlobals();
         }
+
+        /// <summary>
+        /// The graybox shader is unlit by scene lights, so the
+        /// flashlight reaches the world through shader globals
+        /// (position/direction/cone), updated every frame while on.
+        /// </summary>
+        private void UpdateFlashlightGlobals()
+        {
+            if (Eye == null) return;
+            Vector3 pos = Eye.transform.position;
+            Vector3 dir = Eye.transform.forward;
+            Shader.SetGlobalVector("_GecFlashPos",
+                new Vector4(pos.x, pos.y, pos.z, 30f));
+            // cos(55°/2 outer) ≈ 0.887; widen slightly for falloff.
+            Shader.SetGlobalVector("_GecFlashDir",
+                new Vector4(dir.x, dir.y, dir.z, 0.82f));
+            Shader.SetGlobalColor("_GecFlashColor",
+                new Color(1f, 0.95f, 0.85f, FlashlightOn ? 1.6f : 0f));
+        }
+
+        public static void ClearFlashlightGlobals() =>
+            Shader.SetGlobalColor("_GecFlashColor",
+                new Color(1f, 0.95f, 0.85f, 0f));
+
+        private void OnDestroy() => ClearFlashlightGlobals();
 
         public void SetFlying(bool flying)
         {
@@ -116,10 +142,20 @@ namespace GoodEnoughCraft
 
             if (mouse != null && !mouse.leftButton.isPressed)
                 SuppressMineUntilRelease = false;
-            // Click-to-lock only for mouse play; touch/gamepad skip it.
-            if (!touchActive && !PointerLocked && mouse != null &&
-                mouse.leftButton.wasPressedThisFrame &&
-                !InputPoller.LastInputWasGamepad)
+            // Any real mouse use marks the mouse as current device,
+            // so switching back from gamepad/touch always works.
+            if (mouse != null &&
+                (mouse.leftButton.wasPressedThisFrame ||
+                 mouse.rightButton.wasPressedThisFrame ||
+                 (PointerLocked &&
+                  mouse.delta.ReadValue().sqrMagnitude > 0.01f)))
+                InputPoller.NoteKeyboardMouse();
+            // Click-to-lock: a click is mouse intent, whatever device
+            // was used before — except a click synthesized by a touch
+            // that just began (mobile browsers emulate mouse events).
+            bool recentTouch = Time.time - InputPoller.LastTouchTime < 0.5f;
+            if (!recentTouch && !PointerLocked && mouse != null &&
+                mouse.leftButton.wasPressedThisFrame)
             {
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
@@ -172,6 +208,10 @@ namespace GoodEnoughCraft
             bool flyDown = InputPoller.Held("fly_down") || TouchState.DownHeld;
             bool autoJump = settings != null &&
                             settings.AutoJumpEffective(touchActive);
+            // Auto-jump setting genuinely controls one-block step-up:
+            // on = smooth auto-step, off = jump required (Godot
+            // parity; desktop default off, touch default on).
+            _controller.stepOffset = autoJump ? 1.05f : 0.3f;
 
             Vector3 velocity;
             if (Flying)
@@ -216,6 +256,7 @@ namespace GoodEnoughCraft
                 _controller.Move(velocity * (dt / steps));
 
             if (transform.position.y < -8f) Respawn();
+            if (FlashlightOn) UpdateFlashlightGlobals();
         }
 
         /// <summary>Auto-jump trigger: solid block at foot level ahead,

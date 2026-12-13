@@ -91,6 +91,12 @@ namespace GoodEnoughCraft
     {
         public PlayerState Player = new PlayerState();
         public List<BlockEdit> Edits = new List<BlockEdit>();
+        /// <summary>
+        /// True when an existing edits/player file failed to parse.
+        /// The caller quarantines the corrupt files before saving so
+        /// recoverable data is never overwritten. Not serialized.
+        /// </summary>
+        public bool LoadFailed;
     }
 
     [Serializable]

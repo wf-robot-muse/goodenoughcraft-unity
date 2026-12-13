@@ -166,7 +166,7 @@ namespace GoodEnoughCraft.Tests
             Bindings.Rebind(settings, "jump", "key:J");
             List<string> effective = Bindings.EffectiveSpecs(settings, "jump");
             Assert.Contains("key:J", effective);
-            Assert.Contains("pad:ButtonSouth", effective);
+            Assert.Contains("pad:South", effective);
 
             // Rebind mine to pad only: mouse default returns.
             Bindings.Rebind(settings, "mine", "pad:RightTrigger");
@@ -331,6 +331,124 @@ namespace GoodEnoughCraft.Tests
             byte[] b = TerrainGenerator.GenerateChunk(0, 0);
             CollectionAssert.AreNotEqual(a, b);
             TerrainGenerator.WorldSeed = TerrainGenerator.Seed;
+        }
+
+        [Test]
+        public void CorruptIndexIsQuarantinedNotOverwritten()
+        {
+            ProfileInfo profile = _store.CreateProfile("Keeper");
+            string profilesPath = Path.Combine(_root, "profiles.json");
+            File.WriteAllText(profilesPath, "{corrupt!!");
+            Assert.IsEmpty(_store.ListProfiles());
+            // Creating a profile must preserve the corrupt index as a
+            // .corrupt backup instead of overwriting it (which would
+            // orphan every existing user directory).
+            ProfileInfo created = _store.CreateProfile("New");
+            Assert.IsNotNull(created);
+            string[] backups = Directory.GetFiles(
+                _root, "profiles.json.corrupt-*");
+            Assert.AreEqual(1, backups.Length);
+            Assert.AreEqual("{corrupt!!", File.ReadAllText(backups[0]));
+            Assert.AreEqual(1, _store.ListProfiles().Count);
+            Assert.IsTrue(Directory.Exists(_store.UserDir(profile.id)));
+        }
+
+        [Test]
+        public void CorruptSlotFilesAreQuarantinedBeforeSave()
+        {
+            ProfileInfo profile = _store.CreateProfile("Slotty");
+            WorldInfo world = _store.CreateWorld(profile.id, "W", "9");
+            string slot = _store.EnsureSlot(profile.id, world.id, "slot1");
+            string dir = _store.SlotDir(profile.id, world.id, slot);
+            File.WriteAllText(Path.Combine(dir, "edits.json"), "broken");
+            SlotSaveData loaded = _store.LoadSlot(profile.id, world.id, slot);
+            Assert.IsTrue(loaded.LoadFailed);
+            Assert.IsTrue(_store.QuarantineSlotFiles(
+                profile.id, world.id, slot));
+            Assert.AreEqual(1, Directory.GetFiles(
+                dir, "edits.json.corrupt-*").Length);
+            // Fresh save now writes clean files; backup survives.
+            Assert.IsTrue(_store.SaveSlot(profile.id, world, slot,
+                profile.name, new SlotSaveData()));
+            Assert.IsFalse(_store.LoadSlot(
+                profile.id, world.id, slot).LoadFailed);
+            Assert.AreEqual(1, Directory.GetFiles(
+                dir, "edits.json.corrupt-*").Length);
+        }
+
+        [Test]
+        public void NumericBindingSpecsAreRejected()
+        {
+            // Enum.TryParse accepts these; they must never reach the
+            // keyboard/gamepad indexers.
+            Assert.IsFalse(Bindings.IsValidSpec("key:999"));
+            Assert.IsFalse(Bindings.IsValidSpec("pad:999"));
+            Assert.IsFalse(Bindings.IsValidSpec("key:0"));
+            Assert.IsTrue(Bindings.IsValidSpec("key:W"));
+            Assert.IsTrue(Bindings.IsValidSpec("pad:South"));
+            var settings = new GameSettings();
+            Bindings.Rebind(settings, "jump", "key:999");
+            Assert.Contains("key:Space",
+                            Bindings.EffectiveSpecs(settings, "jump"));
+        }
+
+        [Test]
+        public void EveryDefaultBindingSpecIsValid()
+        {
+            // Guards against enum-name drift (e.g. pad:ButtonSouth
+            // vs the real GamepadButton.South) silently killing a
+            // default control.
+            var settings = new GameSettings();
+            foreach ((string id, string _) in Bindings.Actions)
+                foreach (string spec in
+                         Bindings.EffectiveSpecs(settings, id))
+                    Assert.IsTrue(Bindings.IsValidSpec(spec),
+                                  id + " default spec invalid: " + spec);
+        }
+
+        [Test]
+        public void ImportClearsSyncFolder()
+        {
+            ProfileInfo profile = _store.CreateProfile("Syncer");
+            GameSettings settings = _store.LoadSettings(profile.id);
+            settings.syncFolder = "/some/other/machine/path";
+            Assert.IsTrue(_store.SaveSettings(profile.id, settings));
+            byte[] zip = _store.ExportProfileBytes(profile.id);
+            ProfileInfo imported = _store.ImportProfileBytes(zip);
+            Assert.IsNotNull(imported, _store.LastError);
+            Assert.AreEqual("",
+                _store.LoadSettings(imported.id).syncFolder);
+            // Source profile keeps its sync folder.
+            Assert.AreEqual("/some/other/machine/path",
+                _store.LoadSettings(profile.id).syncFolder);
+        }
+
+        [Test]
+        public void SlotNamesHandleReservedAndCaseVariants()
+        {
+            Assert.AreEqual("CON-slot",
+                            ProfileStore.SanitizeSlotName("CON"));
+            Assert.AreEqual("com1-slot",
+                            ProfileStore.SanitizeSlotName("com1"));
+            ProfileInfo profile = _store.CreateProfile("Casey");
+            WorldInfo world = _store.CreateWorld(profile.id, "W", "3");
+            string slot = _store.EnsureSlot(profile.id, world.id, "Slot1");
+            Assert.AreEqual(slot,
+                _store.EnsureSlot(profile.id, world.id, "slot1"));
+            Assert.AreEqual(1, _store.ListSlots(profile.id, world.id).Count);
+        }
+
+        [Test]
+        public void OversizeManifestImportIsRejected()
+        {
+            byte[] evil = MakeZip(new Dictionary<string, string>
+            {
+                ["manifest.json"] =
+                    "{\"format\":\"goodenoughcraft-profile\"," +
+                    "\"userName\":\"" + new string('a', 200000) + "\"}",
+            });
+            Assert.IsNull(_store.ImportProfileBytes(evil));
+            Assert.IsEmpty(_store.ListProfiles());
         }
 
         [Test]

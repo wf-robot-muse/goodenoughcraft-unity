@@ -55,9 +55,9 @@ namespace GoodEnoughCraft
                 ["move_back"] = new[] { "key:S", "padaxis:LeftStickY-" },
                 ["move_left"] = new[] { "key:A", "padaxis:LeftStickX-" },
                 ["move_right"] = new[] { "key:D", "padaxis:LeftStickX+" },
-                ["jump"] = new[] { "key:Space", "pad:ButtonSouth" },
+                ["jump"] = new[] { "key:Space", "pad:South" },
                 ["sprint"] = new[] { "key:LeftShift", "key:RightShift", "pad:LeftStick" },
-                ["fly_toggle"] = new[] { "key:F", "pad:ButtonNorth" },
+                ["fly_toggle"] = new[] { "key:F", "pad:North" },
                 ["fly_up"] = new[] { "key:Space", "pad:RightShoulder" },
                 // Godot default is Ctrl; Unity WebGL uses C because
                 // Ctrl+W closes the browser tab (Loop 2 decision).
@@ -65,8 +65,8 @@ namespace GoodEnoughCraft
                 ["flashlight"] = new[] { "key:L", "pad:RightStick" },
                 ["mine"] = new[] { "mouse:Left", "pad:RightTrigger" },
                 ["place"] = new[] { "mouse:Right", "pad:LeftTrigger" },
-                ["hotbar_next"] = new[] { "mouse:ScrollDown", "pad:DPadRight" },
-                ["hotbar_prev"] = new[] { "mouse:ScrollUp", "pad:DPadLeft" },
+                ["hotbar_next"] = new[] { "mouse:ScrollDown", "pad:DpadRight" },
+                ["hotbar_prev"] = new[] { "mouse:ScrollUp", "pad:DpadLeft" },
                 ["hotbar_1"] = new[] { "key:Digit1" },
                 ["hotbar_2"] = new[] { "key:Digit2" },
                 ["hotbar_3"] = new[] { "key:Digit3" },
@@ -96,13 +96,21 @@ namespace GoodEnoughCraft
             switch (kind)
             {
                 case "key":
-                    return Enum.TryParse(value, out Key key) && key != Key.None;
+                    // IsDefined + leading-letter check: Enum.TryParse
+                    // alone accepts numeric strings ("key:999") from
+                    // imported settings, which then throw in kb[key].
+                    return value.Length > 0 && char.IsLetter(value[0]) &&
+                           Enum.TryParse(value, out Key key) &&
+                           Enum.IsDefined(typeof(Key), key) &&
+                           key != Key.None;
                 case "mouse":
                     return value == "Left" || value == "Right" ||
                            value == "Middle" || value == "ScrollUp" ||
                            value == "ScrollDown";
                 case "pad":
-                    return Enum.TryParse(value, out GamepadButton _);
+                    return value.Length > 0 && char.IsLetter(value[0]) &&
+                           Enum.TryParse(value, out GamepadButton button) &&
+                           Enum.IsDefined(typeof(GamepadButton), button);
                 case "padaxis":
                     if (value.Length < 2) return false;
                     char sign = value[value.Length - 1];
@@ -191,7 +199,14 @@ namespace GoodEnoughCraft
                          : value == "ScrollDown" ? "Wheel down"
                          : value + " mouse";
                 case "pad":
-                    return "Pad " + value;
+                    switch (value)
+                    {
+                        case "South": return "Pad A (South)";
+                        case "North": return "Pad Y (North)";
+                        case "East": return "Pad B (East)";
+                        case "West": return "Pad X (West)";
+                        default: return "Pad " + value;
+                    }
                 case "padaxis":
                     return "Pad " + value;
                 default:
@@ -217,22 +232,63 @@ namespace GoodEnoughCraft
     {
         public static GameSettings Settings { get; set; } = new GameSettings();
         public static string LastGamepadInput { get; private set; } = "(none yet)";
-        public static bool LastInputWasGamepad { get; private set; }
-        public static bool LastInputWasTouch { get; set; }
+
+        /// <summary>
+        /// Which device the player most recently actually used.
+        /// Updated from real events (bound input, mouse click/look,
+        /// touch begin), so switching devices always unsticks the
+        /// click-to-lock / prompt / pause gating.
+        /// </summary>
+        public enum InputDevice { KeyboardMouse, Gamepad, Touch }
+        public static InputDevice LastDevice { get; private set; } =
+            InputDevice.KeyboardMouse;
+        public static bool LastInputWasGamepad =>
+            LastDevice == InputDevice.Gamepad;
+        public static bool LastInputWasTouch =>
+            LastDevice == InputDevice.Touch;
+        public static float LastTouchTime { get; private set; } = -100f;
+
+        public static void NoteKeyboardMouse() =>
+            LastDevice = InputDevice.KeyboardMouse;
+
+        public static void NoteTouch()
+        {
+            LastDevice = InputDevice.Touch;
+            LastTouchTime = Time.time;
+        }
 
         private static readonly Dictionary<string, List<string>> Cache =
             new Dictionary<string, List<string>>();
         private static GameSettings _cachedFor;
-        private static int _cachedBindingCount = -1;
+        private static int _cachedBindingHash;
+
+        private static int BindingHash()
+        {
+            unchecked
+            {
+                int hash = 17;
+                if (Settings?.bindings != null)
+                    foreach (BindingEntry entry in Settings.bindings)
+                    {
+                        if (entry == null) continue;
+                        hash = hash * 31 + (entry.action?.GetHashCode() ?? 0);
+                        if (entry.specs != null)
+                            foreach (string spec in entry.specs)
+                                hash = hash * 31 + (spec?.GetHashCode() ?? 0);
+                    }
+                return hash;
+            }
+        }
 
         private static List<string> Specs(string action)
         {
-            int count = Settings?.bindings?.Count ?? 0;
-            if (!ReferenceEquals(_cachedFor, Settings) || count != _cachedBindingCount)
+            int hash = BindingHash();
+            if (!ReferenceEquals(_cachedFor, Settings) ||
+                hash != _cachedBindingHash)
             {
                 Cache.Clear();
                 _cachedFor = Settings;
-                _cachedBindingCount = count;
+                _cachedBindingHash = hash;
             }
             if (!Cache.TryGetValue(action, out List<string> specs))
             {
@@ -264,7 +320,8 @@ namespace GoodEnoughCraft
         {
             Gamepad pad = Gamepad.current;
             if (pad == null) return null;
-            if (!Enum.TryParse(name, out GamepadButton button)) return null;
+            if (!Enum.TryParse(name, out GamepadButton button) ||
+                !Enum.IsDefined(typeof(GamepadButton), button)) return null;
             try { return pad[button]; }
             catch { return null; }
         }
@@ -279,6 +336,7 @@ namespace GoodEnoughCraft
                 case "key":
                     Keyboard kb = Keyboard.current;
                     return kb != null && Enum.TryParse(value, out Key key) &&
+                           Enum.IsDefined(typeof(Key), key) &&
                            kb[key].isPressed;
                 case "mouse":
                     Mouse mouse = Mouse.current;
@@ -308,6 +366,7 @@ namespace GoodEnoughCraft
                 case "key":
                     Keyboard kb = Keyboard.current;
                     return kb != null && Enum.TryParse(value, out Key key) &&
+                           Enum.IsDefined(typeof(Key), key) &&
                            kb[key].wasPressedThisFrame;
                 case "mouse":
                     Mouse mouse = Mouse.current;
@@ -337,7 +396,7 @@ namespace GoodEnoughCraft
                 if (SpecHeld(spec))
                 {
                     if (Bindings.IsPadSpec(spec)) NoteGamepad(spec);
-                    else LastInputWasGamepad = false;
+                    else NoteKeyboardMouse();
                     return true;
                 }
             return false;
@@ -349,16 +408,47 @@ namespace GoodEnoughCraft
                 if (SpecPressed(spec))
                 {
                     if (Bindings.IsPadSpec(spec)) NoteGamepad(spec);
-                    else LastInputWasGamepad = false;
+                    else NoteKeyboardMouse();
                     return true;
                 }
+            return false;
+        }
+
+        /// <summary>Device category a binding spec belongs to.</summary>
+        public enum SpecCategory { Key, Mouse, Pad }
+
+        public static SpecCategory CategoryOf(string spec)
+        {
+            if (Bindings.IsPadSpec(spec)) return SpecCategory.Pad;
+            return spec != null && spec.StartsWith("mouse:")
+                ? SpecCategory.Mouse : SpecCategory.Key;
+        }
+
+        /// <summary>
+        /// Held state restricted to one device category, so callers
+        /// can gate by device (mouse specs need pointer lock, key/pad
+        /// specs do not) instead of by action — a rebound mine/place
+        /// stays live on whatever device it was bound to.
+        /// </summary>
+        public static bool HeldByCategory(string action, SpecCategory category)
+        {
+            foreach (string spec in Specs(action))
+            {
+                if (CategoryOf(spec) != category) continue;
+                if (SpecHeld(spec))
+                {
+                    if (category == SpecCategory.Pad) NoteGamepad(spec);
+                    else NoteKeyboardMouse();
+                    return true;
+                }
+            }
             return false;
         }
 
         private static void NoteGamepad(string spec)
         {
             LastGamepadInput = Bindings.PrettySpec(spec);
-            LastInputWasGamepad = true;
+            LastDevice = InputDevice.Gamepad;
         }
 
         /// <summary>Analog move axes: keys (digital) + left stick.</summary>

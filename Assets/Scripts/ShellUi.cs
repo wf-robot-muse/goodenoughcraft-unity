@@ -41,6 +41,7 @@ namespace GoodEnoughCraft
         private InputField _oskTarget;
         private GameObject _oskRoot;
         private Text _lastPadLabel;
+        private GameObject _lastSelected;
 
         private static readonly Color PanelColor = new Color(0.10f, 0.11f, 0.13f, 0.97f);
         private static readonly Color ButtonColor = new Color(0.20f, 0.23f, 0.28f, 1f);
@@ -76,6 +77,7 @@ namespace GoodEnoughCraft
                 var root = new GameObject(screen + "Screen");
                 root.transform.SetParent(canvasGo.transform, false);
                 Stretch(root.AddComponent<RectTransform>());
+                root.AddComponent<CanvasGroup>();
                 root.SetActive(false);
                 _screens[screen] = root;
             }
@@ -105,17 +107,22 @@ namespace GoodEnoughCraft
             return go;
         }
 
+        private float MenuScale =>
+            _app != null && _app.Settings != null
+                ? _app.Settings.menuTextScale : 1f;
+
         private Text Label(Transform parent, string text, int size = 20,
                            TextAnchor anchor = TextAnchor.MiddleLeft,
                            Color? color = null, bool bold = false)
         {
+            int scaled = Mathf.Max(10, Mathf.RoundToInt(size * MenuScale));
             var go = new GameObject("Label");
             go.transform.SetParent(parent, false);
             var rect = go.AddComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(600, size + 14);
+            rect.sizeDelta = new Vector2(600, scaled + 14);
             var label = go.AddComponent<Text>();
             label.font = _font;
-            label.fontSize = size;
+            label.fontSize = scaled;
             label.alignment = anchor;
             label.color = color ?? TextColor;
             label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
@@ -123,7 +130,7 @@ namespace GoodEnoughCraft
             label.horizontalOverflow = HorizontalWrapMode.Wrap;
             label.verticalOverflow = VerticalWrapMode.Overflow;
             var layout = go.AddComponent<LayoutElement>();
-            layout.minHeight = size + 14;
+            layout.minHeight = scaled + 14;
             layout.flexibleWidth = 1;
             return label;
         }
@@ -209,7 +216,7 @@ namespace GoodEnoughCraft
             titleRect.anchoredPosition = Vector2.zero;
             var titleText = titleGo.AddComponent<Text>();
             titleText.font = _font;
-            titleText.fontSize = 28;
+            titleText.fontSize = Mathf.RoundToInt(28 * MenuScale);
             titleText.fontStyle = FontStyle.Bold;
             titleText.alignment = TextAnchor.MiddleCenter;
             titleText.color = TextColor;
@@ -384,14 +391,57 @@ namespace GoodEnoughCraft
 
         private static void Clear(Transform parent)
         {
+            // SetActive(false) first: Destroy is deferred, and
+            // GetComponentInChildren would otherwise find (and
+            // FocusFirst select) a pending-destroy control.
             for (int i = parent.childCount - 1; i >= 0; i--)
-                Destroy(parent.GetChild(i).gameObject);
+            {
+                GameObject child = parent.GetChild(i).gameObject;
+                child.SetActive(false);
+                Destroy(child);
+            }
         }
 
         // ------------------------------------------------------------ screens
 
+        /// <summary>
+        /// Dialogs/OSK are modal: underlying screens (and the dialog
+        /// under the OSK) stop receiving raycasts and navigation, so
+        /// gamepad focus cannot escape into controls behind them.
+        /// </summary>
+        private void SetModalState()
+        {
+            bool oskOpen = _oskRoot != null && _oskRoot.activeSelf;
+            bool dialogOpen = DialogOpen;
+            foreach (GameObject root in _screens.Values)
+            {
+                CanvasGroup group = root.GetComponent<CanvasGroup>();
+                if (group != null)
+                {
+                    group.interactable = !dialogOpen && !oskOpen;
+                    group.blocksRaycasts = !dialogOpen && !oskOpen;
+                }
+            }
+            if (_dialogRoot != null)
+            {
+                CanvasGroup group = _dialogRoot.GetComponent<CanvasGroup>();
+                if (group != null)
+                {
+                    group.interactable = !oskOpen;
+                    group.blocksRaycasts = !oskOpen;
+                }
+            }
+        }
+
         public void Show(Screen screen)
         {
+            // A screen change closes any dialog/OSK (they must not
+            // outlive their target field or the pause menu).
+            if (_dialogRoot != null) _dialogRoot.SetActive(false);
+            if (_oskRoot != null) _oskRoot.SetActive(false);
+            _oskTarget = null;
+            _rebindAction = null;
+            if (EventSystem.current != null) EventSystem.current.enabled = true;
             Current = screen;
             foreach (KeyValuePair<Screen, GameObject> pair in _screens)
                 pair.Value.SetActive(pair.Key == screen);
@@ -404,6 +454,7 @@ namespace GoodEnoughCraft
                 case Screen.Settings: BuildSettings(); break;
                 case Screen.Pause: BuildPause(); break;
             }
+            SetModalState();
             FocusFirst(_screens[screen]);
         }
 
@@ -411,9 +462,15 @@ namespace GoodEnoughCraft
 
         private void FocusFirst(GameObject root)
         {
-            Selectable first = root.GetComponentInChildren<Selectable>();
-            if (first != null && EventSystem.current != null)
-                EventSystem.current.SetSelectedGameObject(first.gameObject);
+            if (root == null || EventSystem.current == null) return;
+            foreach (Selectable selectable in
+                     root.GetComponentsInChildren<Selectable>(false))
+            {
+                if (!selectable.IsInteractable()) continue;
+                EventSystem.current.SetSelectedGameObject(
+                    selectable.gameObject);
+                return;
+            }
         }
 
         private Transform CenteredColumn(Screen screen, float width)
@@ -708,6 +765,9 @@ namespace GoodEnoughCraft
                 case "interface":
                     MakeSlider(page, "Menu text size", s.menuTextScale, 0.7f, 1.6f,
                         v => { s.menuTextScale = v; _app.SaveSettings(); });
+                    Label(page, "Menu text size applies when you leave " +
+                                "this page.", 15, TextAnchor.MiddleLeft,
+                          DimColor);
                     MakeSlider(page, "Hotbar size", s.hotbarScale, 0.7f, 1.6f,
                         v => { s.hotbarScale = v; _app.SaveSettings(); });
                     MakeSlider(page, "Hotbar text size", s.hotbarTextScale, 0.7f, 1.6f,
@@ -893,7 +953,7 @@ namespace GoodEnoughCraft
             MakeButton(col, "Settings", () => OpenSettings(Screen.Pause), 24, 60);
             MakeButton(col, "Save now", () =>
             {
-                bool ok = _app.SaveSession(showToast: true);
+                bool ok = _app.SaveSession(showToast: true, force: true);
                 if (ok) Toast("Saved.");
             }, 24, 60);
             MakeButton(col, "Quit to title", () => _app.QuitToTitle(), 24, 60);
@@ -908,6 +968,7 @@ namespace GoodEnoughCraft
             Stretch(_dialogRoot.AddComponent<RectTransform>());
             var dim = _dialogRoot.AddComponent<Image>();
             dim.color = new Color(0, 0, 0, 0.55f);
+            _dialogRoot.AddComponent<CanvasGroup>();
             _dialogRoot.SetActive(false);
         }
 
@@ -915,6 +976,7 @@ namespace GoodEnoughCraft
         {
             Clear(_dialogRoot.transform);
             _dialogRoot.SetActive(true);
+            SetModalState();
             GameObject panel = Panel(_dialogRoot.transform,
                                      new Vector2(560, 420), PanelColor);
             var rect = panel.GetComponent<RectTransform>();
@@ -935,7 +997,10 @@ namespace GoodEnoughCraft
         {
             _dialogRoot.SetActive(false);
             _rebindAction = null;
-            if (Current != Screen.None) FocusFirst(_screens[Current]);
+            if (EventSystem.current != null) EventSystem.current.enabled = true;
+            SetModalState();
+            if (Current != Screen.None && !_oskRoot.activeSelf)
+                FocusFirst(_screens[Current]);
         }
 
         public void ShowMessage(string title, string message)
@@ -980,6 +1045,11 @@ namespace GoodEnoughCraft
         private void ShowRebindDialog(string actionLabel)
         {
             Transform col = DialogColumn("Rebind: " + actionLabel);
+            // Capture must not race UI submit/cancel: with the
+            // EventSystem disabled, Space/Enter/ButtonSouth/clicks
+            // are captured as bindings instead of activating Cancel.
+            // Esc (keyboard) cancels.
+            if (EventSystem.current != null) EventSystem.current.enabled = false;
             _rebindLabel = Label(col,
                 "Press a key, mouse button, or gamepad control…\n" +
                 "Esc cancels. The other device category keeps its defaults.",
@@ -1002,6 +1072,7 @@ namespace GoodEnoughCraft
             rect.anchoredPosition = new Vector2(0, 10);
             var image = _oskRoot.AddComponent<Image>();
             image.color = PanelColor;
+            _oskRoot.AddComponent<CanvasGroup>();
             _oskRoot.SetActive(false);
         }
 
@@ -1010,6 +1081,7 @@ namespace GoodEnoughCraft
             _oskTarget = target;
             Clear(_oskRoot.transform);
             _oskRoot.SetActive(true);
+            SetModalState();
             GameObject column = Column(_oskRoot.transform, 720, 6);
             var colRect = column.GetComponent<RectTransform>();
             colRect.anchorMin = new Vector2(0, 1);
@@ -1048,7 +1120,12 @@ namespace GoodEnoughCraft
             MakeButton(bottom.transform, "Done", () =>
             {
                 _oskRoot.SetActive(false);
+                InputField target = _oskTarget;
                 _oskTarget = null;
+                SetModalState();
+                if (target != null && EventSystem.current != null)
+                    EventSystem.current.SetSelectedGameObject(
+                        target.gameObject);
             }, 18, 48, accent: true);
             FocusFirst(_oskRoot);
         }
@@ -1087,8 +1164,55 @@ namespace GoodEnoughCraft
 
         // -------------------------------------------------------------- update
 
+        /// <summary>Keep the focused control inside its ScrollRect.</summary>
+        private void EnsureSelectedVisible(GameObject selected)
+        {
+            if (selected == null) return;
+            ScrollRect scroll = selected.GetComponentInParent<ScrollRect>();
+            if (scroll == null || scroll.content == null ||
+                scroll.viewport == null)
+                return;
+            RectTransform content = scroll.content;
+            float contentHeight = content.rect.height;
+            float viewHeight = scroll.viewport.rect.height;
+            if (contentHeight <= viewHeight + 1f) return;
+            var rect = selected.GetComponent<RectTransform>();
+            if (rect == null) return;
+            var corners = new Vector3[4];
+            rect.GetWorldCorners(corners);
+            float top = float.MinValue, bottom = float.MaxValue;
+            foreach (Vector3 corner in corners)
+            {
+                float y = content.InverseTransformPoint(corner).y;
+                top = Mathf.Max(top, y);
+                bottom = Mathf.Min(bottom, y);
+            }
+            // Content pivot is top-centre: y <= 0 going down.
+            float itemTop = -top;
+            float itemBottom = -bottom;
+            float maxOffset = contentHeight - viewHeight;
+            float offset = (1f - scroll.verticalNormalizedPosition) * maxOffset;
+            if (itemTop < offset) offset = itemTop;
+            else if (itemBottom > offset + viewHeight)
+                offset = itemBottom - viewHeight;
+            else return;
+            scroll.verticalNormalizedPosition =
+                1f - Mathf.Clamp(offset, 0f, maxOffset) / maxOffset;
+        }
+
         private void Update()
         {
+            // Real mouse/keyboard use in menus marks the device, so
+            // click-to-lock and prompts unstuck after pad/touch use.
+            Mouse mouse = Mouse.current;
+            if (mouse != null && (mouse.leftButton.wasPressedThisFrame ||
+                                  mouse.rightButton.wasPressedThisFrame))
+                InputPoller.NoteKeyboardMouse();
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard != null && keyboard.anyKey.wasPressedThisFrame &&
+                _rebindAction == null)
+                InputPoller.NoteKeyboardMouse();
+
             if (_toastText != null &&
                 _toastText.transform.parent.gameObject.activeSelf &&
                 Time.time > _toastUntil)
@@ -1126,6 +1250,17 @@ namespace GoodEnoughCraft
                     : _oskRoot.activeSelf ? _oskRoot
                     : _screens[Current];
                 FocusFirst(root);
+            }
+
+            if (EventSystem.current != null)
+            {
+                GameObject selected =
+                    EventSystem.current.currentSelectedGameObject;
+                if (selected != _lastSelected)
+                {
+                    _lastSelected = selected;
+                    EnsureSelectedVisible(selected);
+                }
             }
         }
     }

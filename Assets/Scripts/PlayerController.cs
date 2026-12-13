@@ -105,7 +105,7 @@ namespace GoodEnoughCraft
             Shader.SetGlobalVector("_GecFlashDir",
                 new Vector4(dir.x, dir.y, dir.z, 0.82f));
             Shader.SetGlobalColor("_GecFlashColor",
-                new Color(1f, 0.95f, 0.85f, FlashlightOn ? 1.6f : 0f));
+                new Color(1f, 0.95f, 0.85f, FlashlightOn ? 2.2f : 0f));
         }
 
         public static void ClearFlashlightGlobals() =>
@@ -119,6 +119,23 @@ namespace GoodEnoughCraft
             Flying = flying;
             _verticalVelocity = 0f;
             if (!flying) _velocity.y = 0f;
+        }
+
+        /// <summary>Fly wish direction (fix round 3, Wade: the
+        /// right-hand look control points the flying direction).
+        /// Forward follows camera pitch (Minecraft creative style:
+        /// look down + forward = descend, look up + forward =
+        /// climb); strafe stays horizontal. UP/DOWN buttons are
+        /// vertical trim on top of this.</summary>
+        public static Vector3 FlyWish(Vector2 move, float yawDeg,
+                                      float pitchDeg)
+        {
+            Quaternion look = Quaternion.Euler(pitchDeg, yawDeg, 0f);
+            Vector3 forward = look * Vector3.forward;
+            Vector3 right = Quaternion.Euler(0f, yawDeg, 0f) *
+                            Vector3.right;
+            Vector3 wish = right * move.x + forward * move.y;
+            return wish.magnitude > 1f ? wish.normalized : wish;
         }
 
         /// <summary>Frame-rate independent exponential damping.</summary>
@@ -227,6 +244,8 @@ namespace GoodEnoughCraft
             if (moveInput.magnitude > 1f) moveInput.Normalize();
             Vector3 wish = transform.right * moveInput.x +
                            transform.forward * moveInput.y;
+            if (Flying)
+                wish = FlyWish(moveInput, _yaw, _pitch);
             bool sprint = InputPoller.Held("sprint") || TouchState.Sprint;
             bool jump = InputPoller.Held("jump") || TouchState.JumpHeld;
             bool flyUp = InputPoller.Held("fly_up") || TouchState.JumpHeld;

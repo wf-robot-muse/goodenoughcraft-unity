@@ -282,6 +282,7 @@ namespace GoodEnoughCraft
             touchGo.transform.SetParent(_sessionRoot.transform, false);
             _touch = touchGo.AddComponent<TouchControls>();
             _touch.IsFlying = () => _player != null && _player.Flying;
+            _touch.IsLampOn = () => _player != null && _player.FlashlightOn;
             _touch.MineProgressProvider = () =>
                 _interactor != null ? _interactor.MineProgress : 0f;
 
@@ -321,9 +322,9 @@ namespace GoodEnoughCraft
             int surface = TerrainGenerator.SurfaceHeight(
                 TerrainGenerator.SpawnX, TerrainGenerator.SpawnZ);
             Vector3 pos = new Vector3(TerrainGenerator.SpawnX + 0.5f,
-                                      surface + 9f,
-                                      TerrainGenerator.SpawnZ + 14.5f);
-            _player.RestoreState(pos, 180f, 28f, true, flashlight);
+                                      surface + 4.5f,
+                                      TerrainGenerator.SpawnZ + 8f);
+            _player.RestoreState(pos, 180f, 35f, true, flashlight);
             if (_hud != null) _hud.SuppressClickOverlay = true;
             ApplyDayNight();
         }

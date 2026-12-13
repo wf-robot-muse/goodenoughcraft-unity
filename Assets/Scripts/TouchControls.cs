@@ -40,6 +40,7 @@ namespace GoodEnoughCraft
     {
         public bool LayerEnabled { get; set; }
         public System.Func<bool> IsFlying;
+        public System.Func<bool> IsLampOn;
         public System.Func<float> MineProgressProvider;
 
         private bool _seenTouch;
@@ -68,6 +69,12 @@ namespace GoodEnoughCraft
             Mathf.Clamp(Mathf.Min(h / 720f, w / 1280f) * 1.6f, 0.9f, 1.5f);
 
         private float Scale => ScaleFor(_w, _h);
+
+        /// <summary>Hold time before touch mining starts
+        /// (Minecraft: cracking begins almost immediately on
+        /// hold; 0.28s read as unresponsive). Tap-to-place window
+        /// is the same threshold.</summary>
+        public const float MineHoldThreshold = 0.18f;
 
         private bool LeftHanded =>
             InputPoller.Settings != null && InputPoller.Settings.leftHanded;
@@ -279,7 +286,7 @@ namespace GoodEnoughCraft
                         {
                             float held = Time.time - _lookStartTime;
                             if (!_lookDragging && !_lookMining &&
-                                held < 0.28f &&
+                                held < MineHoldThreshold &&
                                 touch.Phase == TouchSamplePhase.Ended)
                             {
                                 TouchState.PlaceTapCount++;
@@ -321,7 +328,7 @@ namespace GoodEnoughCraft
 
             // Hold-to-mine: still press past the threshold.
             if (_lookTouchId >= 0 && !_lookDragging &&
-                Time.time - _lookStartTime >= 0.28f)
+                Time.time - _lookStartTime >= MineHoldThreshold)
                 _lookMining = true;
             TouchState.Mining = _lookMining && _lookTouchId >= 0;
             if (TouchState.Mining) TouchState.MineScreenPos = _lookLast;
@@ -401,7 +408,12 @@ namespace GoodEnoughCraft
             DrawButton("jump", flying ? "UP" : "JUMP");
             if (flying) DrawButton("down", "DOWN");
             DrawButton("fly", flying ? "FLY\nON" : "FLY", active: flying);
-            DrawButton("lamp", "LAMP");
+            // LAMP shows ON state like FLY (fix round 3: lamp read
+            // as not working in daylight — no indicator, subtle
+            // effect). Green + ON text makes the toggle obvious.
+            bool lampOn = IsLampOn != null && IsLampOn();
+            DrawButton("lamp", lampOn ? "LAMP\nON" : "LAMP",
+                       active: lampOn);
             DrawButton("pause", "II");
 
             if (_joyTouchId >= 0)

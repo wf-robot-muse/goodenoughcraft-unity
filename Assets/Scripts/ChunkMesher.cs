@@ -60,7 +60,9 @@ namespace GoodEnoughCraft
             }
         }
 
-        private static readonly float[] AoLevels = { 0.42f, 0.62f, 0.80f, 1.0f };
+        // Softened (fix round 3): 0.42 corners read as weird dark
+        // highlighting on placed blocks against neighbours.
+        private static readonly float[] AoLevels = { 0.55f, 0.72f, 0.86f, 1.0f };
 
         /// <summary>
         /// Classic voxel per-vertex AO: occlusion from the two edge

@@ -83,6 +83,48 @@ namespace GoodEnoughCraft
             Debug.Log($"GEC-BUTTON-AUDIT {screenName} count={count}");
         }
 
+        /// <summary>Selection audit (fix round 3: all buttons AND
+        /// selections tested): every active toggle is clicked
+        /// twice through the EventSystem (net state unchanged) and
+        /// every slider nudged and restored, with sizes logged.</summary>
+        private void AuditSelections(string screenName)
+        {
+            int toggles = 0, sliders = 0;
+            foreach (Toggle toggle in
+                     FindObjectsByType<Toggle>(FindObjectsSortMode.None))
+            {
+                if (!toggle.gameObject.activeInHierarchy ||
+                    !toggle.interactable) continue;
+                bool before = toggle.isOn;
+                var pointer = new PointerEventData(EventSystem.current);
+                ExecuteEvents.Execute(toggle.gameObject, pointer,
+                    ExecuteEvents.pointerClickHandler);
+                bool mid = toggle.isOn;
+                ExecuteEvents.Execute(toggle.gameObject, pointer,
+                    ExecuteEvents.pointerClickHandler);
+                Debug.Log($"GEC-TOGGLE {screenName} {before}->{mid}->" +
+                          $"{toggle.isOn}");
+                toggles++;
+            }
+            foreach (Slider slider in
+                     FindObjectsByType<Slider>(FindObjectsSortMode.None))
+            {
+                if (!slider.gameObject.activeInHierarchy ||
+                    !slider.interactable) continue;
+                float before = slider.value;
+                slider.value = Mathf.Clamp(
+                    before + (slider.maxValue - slider.minValue) * 0.05f,
+                    slider.minValue, slider.maxValue);
+                float mid = slider.value;
+                slider.value = before;
+                Debug.Log($"GEC-SLIDER {screenName} {before:F2}->" +
+                          $"{mid:F2}->{slider.value:F2}");
+                sliders++;
+            }
+            Debug.Log($"GEC-SELECTION-AUDIT {screenName} " +
+                      $"toggles={toggles} sliders={sliders}");
+        }
+
         private Vector2 GuiCenterToTouch(Rect r) =>
             new Vector2(r.center.x, Screen.height - r.center.y);
 
@@ -197,6 +239,38 @@ namespace GoodEnoughCraft
             Send(S(7, TouchSamplePhase.Ended, Btn("lamp")));
             yield return null;
 
+            // Fly follows look pitch (fix round 3): pitch down +
+            // joystick forward descends; pitch up + forward climbs.
+            foreach (float pitch in new[] { 45f, -45f })
+            {
+                Vector3 start = player.transform.position;
+                player.RestoreState(start + Vector3.up * 6f,
+                                    player.Yaw, pitch, true,
+                                    player.FlashlightOn);
+                float yStart = player.transform.position.y;
+                var joy = new Vector2(
+                    left ? Screen.width * 0.78f : Screen.width * 0.20f,
+                    Screen.height * 0.45f);
+                Send(S(8, TouchSamplePhase.Began, joy));
+                for (int i = 0; i < 40; i++)
+                {
+                    Send(S(8, TouchSamplePhase.Moved,
+                           joy + new Vector2(0, 70)));
+                    yield return null;
+                }
+                Debug.Log($"GEC-TOUCH flypitch pitch={pitch} " +
+                          $"y {yStart:F2}->" +
+                          $"{player.transform.position.y:F2}");
+                Send(S(8, TouchSamplePhase.Ended, joy));
+                yield return null;
+            }
+            // LAMP second press turns it back off (toggle proof).
+            Send(S(7, TouchSamplePhase.Began, Btn("lamp")));
+            yield return null; yield return null;
+            Debug.Log("GEC-TOUCH lamp2 flashlight=" + player.FlashlightOn);
+            Send(S(7, TouchSamplePhase.Ended, Btn("lamp")));
+            yield return null;
+
             Debug.Log("GEC-AUTOJUMP touchDefault=" +
                       TouchState.TouchDefaultForAutoJump +
                       " effective=" + _app.Settings.AutoJumpEffective(
@@ -210,6 +284,7 @@ namespace GoodEnoughCraft
             _app.Ui.Show(ShellUi.Screen.Front);
             yield return Shot("front");
             AuditButtons("front");
+            AuditSelections("front");
             // Button-engagement proof: synthesize a pointer click on
             // Start through the EventSystem and verify navigation.
             foreach (Button button in
@@ -230,18 +305,22 @@ namespace GoodEnoughCraft
             _app.Ui.Show(ShellUi.Screen.Home);
             yield return Shot("home");
             AuditButtons("home");
+            AuditSelections("home");
             _app.Ui.Show(ShellUi.Screen.Manage);
             yield return Shot("manage");
             AuditButtons("manage");
+            AuditSelections("manage");
             _app.Ui.OpenSettings(ShellUi.Screen.Front);
             yield return Shot("settings-root");
             AuditButtons("settings-root");
+            AuditSelections("settings-root");
             foreach (string cat in new[]
                      { "interface", "controls", "audio", "gameplay", "profile" })
             {
                 _app.Ui.OpenSettingsCategory(cat);
                 yield return Shot("settings-" + cat);
                 AuditButtons("settings-" + cat);
+                AuditSelections("settings-" + cat);
             }
 
             // In-game views.
@@ -282,10 +361,55 @@ namespace GoodEnoughCraft
             yield return Shot("game-night");
             _app.PrepareShotView(night: true, flashlight: true);
             yield return Shot("game-night-flashlight");
+            // Dig/place visual proof: tap centre to place, hold
+            // centre to mine (crack + outline, no white highlight
+            // cube — fix round 3 weird-highlighting item).
+            _app.PrepareShotView(night: false, flashlight: false);
+            yield return new WaitForSecondsRealtime(1f);
+            if (_app.Touch != null)
+            {
+                var centre = new Vector2(Screen.width * 0.5f,
+                                         Screen.height * 0.5f);
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(11, TouchSamplePhase.Began,
+                                            centre) },
+                    Screen.width, Screen.height);
+                yield return null;
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(11, TouchSamplePhase.Ended,
+                                            centre) },
+                    Screen.width, Screen.height);
+                yield return new WaitForSecondsRealtime(0.5f);
+                Debug.Log("GEC-PLACE tap placed, selected=" +
+                          _app.Interactor.SelectedBlock);
+                yield return Shot("game-placed");
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(12, TouchSamplePhase.Began,
+                                            centre) },
+                    Screen.width, Screen.height);
+                for (int i = 0; i < 30; i++)
+                {
+                    _app.Touch.SimulateTouches(
+                        new[] { new TouchSample(12,
+                            TouchSamplePhase.Stationary, centre) },
+                        Screen.width, Screen.height);
+                    yield return null;
+                }
+                Debug.Log("GEC-MINE mining=" + TouchState.Mining +
+                          " progress=" +
+                          _app.Interactor.MineProgress.ToString("F2"));
+                yield return Shot("game-mining");
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(12, TouchSamplePhase.Ended,
+                                            centre) },
+                    Screen.width, Screen.height);
+                yield return null;
+            }
             _app.PrepareShotView(night: false, flashlight: false);
             _app.PauseGame();
             yield return Shot("pause");
             AuditButtons("pause");
+            AuditSelections("pause");
             Debug.Log("GEC-SHOT done");
             Application.Quit();
         }

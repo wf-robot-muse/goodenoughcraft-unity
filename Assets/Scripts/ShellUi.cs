@@ -98,9 +98,18 @@ namespace GoodEnoughCraft
             BuildOsk(canvasGo.transform);
         }
 
+        /// <summary>Phone-first scale (fix round 3: text too small
+        /// to read on iPhone browser). Keyed to the short side with
+        /// a 0.95 floor: 20-unit body text renders ~19px and
+        /// 60-unit buttons ~57px on a 390px-wide phone, instead of
+        /// the old 0.75 floor (15px text / 45px buttons). Desktop
+        /// (720 short side) lands at 1.33, as before.</summary>
         public static float CanvasScaleFor(int w, int h) =>
-            Mathf.Clamp(Mathf.Min(w / 1280f, h / 720f) * 1.35f,
-                        0.75f, 1.6f);
+            Mathf.Clamp(Mathf.Min(w, h) / 540f, 0.95f, 1.6f);
+
+        /// <summary>True when the canvas is phone-narrow; rows
+        /// stack instead of squeezing (slider rows, manage rows).</summary>
+        private bool NarrowCanvas => CanvasSize.x < 640f;
 
         private void ApplyCanvasScale()
         {
@@ -168,6 +177,18 @@ namespace GoodEnoughCraft
                                   bool accent = false)
         {
             height = Mathf.Max(height, 60f); // phone touch floor
+            // Long/multiline labels (Continue + last saved) need
+            // room for wrapped lines or text overflows the button
+            // (fix round 3 portrait inspection).
+            {
+                float avail = Mathf.Max(160f, CanvasSize.x - 110f);
+                int lines = 0;
+                foreach (string line in (text ?? "").Split('\n'))
+                    lines += Mathf.Max(1, Mathf.CeilToInt(
+                        line.Length * fontSize * 0.62f / avail));
+                height = Mathf.Max(height,
+                    lines * (fontSize + 9f) + 18f);
+            }
             var go = new GameObject("Button");
             go.transform.SetParent(parent, false);
             var rect = go.AddComponent<RectTransform>();
@@ -197,11 +218,16 @@ namespace GoodEnoughCraft
                 if (line.Length > longest.Length) longest = line;
             float textWidth = longest.Length * fontSize * 0.62f + 36f;
             layout.preferredWidth = Mathf.Clamp(textWidth, 104f, 340f);
-            layout.minWidth = 88f;
+            layout.minWidth = 72f;
             layout.flexibleWidth = 0;
             Text label = Label(go.transform, text, fontSize,
                                TextAnchor.MiddleCenter, TextColor, bold: true);
             Stretch(label.rectTransform);
+            // Shrink-to-fit instead of mid-word wraps in squeezed
+            // rows (marking/style choice rows on phone).
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 13;
+            label.resizeTextMaxSize = label.fontSize;
             if (onClick != null) button.onClick.AddListener(() => onClick());
             return button;
         }
@@ -278,7 +304,11 @@ namespace GoodEnoughCraft
             titleRect.anchoredPosition = Vector2.zero;
             var titleText = titleGo.AddComponent<Text>();
             titleText.font = _font;
-            titleText.fontSize = Mathf.RoundToInt(28 * MenuScale);
+            titleText.fontSize = Mathf.RoundToInt(
+                (NarrowCanvas ? 23 : 28) * MenuScale);
+            titleText.resizeTextForBestFit = true;
+            titleText.resizeTextMinSize = 16;
+            titleText.resizeTextMaxSize = titleText.fontSize;
             titleText.fontStyle = FontStyle.Bold;
             titleText.alignment = TextAnchor.MiddleCenter;
             titleText.color = TextColor;
@@ -430,13 +460,26 @@ namespace GoodEnoughCraft
                                   Action<float> onChanged,
                                   Func<float, string> format = null)
         {
+            // Narrow (phone portrait): label on its own line, slider
+            // full width below — the one-line row needs 460 units
+            // and squeezed/clipped at ~410 canvas units.
             GameObject row = Row(parent);
             Text name = Label(row.transform, label, 20);
             LayoutElement nameLayout =
                 name.gameObject.GetComponent<LayoutElement>();
-            nameLayout.minWidth = 230;
-            nameLayout.preferredWidth = 230;
-            nameLayout.flexibleWidth = 0;
+            if (NarrowCanvas)
+            {
+                nameLayout.minWidth = 0;
+                nameLayout.preferredWidth = 0;
+                nameLayout.flexibleWidth = 1;
+                row = Row(parent);
+            }
+            else
+            {
+                nameLayout.minWidth = 230;
+                nameLayout.preferredWidth = 230;
+                nameLayout.flexibleWidth = 0;
+            }
             var go = new GameObject("Slider");
             go.transform.SetParent(row.transform, false);
             go.AddComponent<RectTransform>();
@@ -618,7 +661,8 @@ namespace GoodEnoughCraft
         private void BuildFront()
         {
             Transform col = CenteredColumn(Screen.Front, 460);
-            Label(col, "GoodEnoughCraft", 44, TextAnchor.MiddleCenter,
+            Label(col, "GoodEnoughCraft", NarrowCanvas ? 33 : 44,
+                  TextAnchor.MiddleCenter,
                   TextColor, bold: true);
             Label(col, "Explore · mine · place · build", 18,
                   TextAnchor.MiddleCenter, DimColor);
@@ -717,9 +761,16 @@ namespace GoodEnoughCraft
             foreach (ProfileInfo profile in _app.Store.ListProfiles())
             {
                 ProfileInfo captured = profile;
-                GameObject row = Row(col);
                 bool selected = profile.id == _app.SelectedProfileId;
-                Label(row.transform, (selected ? "● " : "") + profile.name, 20);
+                // Narrow: name on its own line; in-row it squeezed
+                // to one letter per line beside 4 buttons.
+                if (NarrowCanvas)
+                    Label(col, (selected ? "● " : "") + profile.name, 20,
+                          TextAnchor.MiddleLeft, TextColor, true);
+                GameObject row = Row(col);
+                if (!NarrowCanvas)
+                    Label(row.transform,
+                          (selected ? "● " : "") + profile.name, 20);
                 MakeButton(row.transform, "Select", () =>
                 {
                     _app.SelectProfile(captured.id);
@@ -772,7 +823,10 @@ namespace GoodEnoughCraft
                     {
                         string capturedSlot = slotName;
                         GameObject slotRow = Row(col);
-                        Label(slotRow.transform, "    Slot: " + slotName, 18);
+                        Text slotLabel = Label(slotRow.transform,
+                            "Slot: " + slotName, 18);
+                        slotLabel.gameObject.GetComponent<LayoutElement>()
+                            .minWidth = 104;
                         MakeButton(slotRow.transform, "Play", () =>
                             _app.Play(current, captured, capturedSlot), 18, 48,
                             accent: true);
@@ -1274,7 +1328,7 @@ namespace GoodEnoughCraft
             Stretch(textGo.AddComponent<RectTransform>());
             _toastText = textGo.AddComponent<Text>();
             _toastText.font = _font;
-            _toastText.fontSize = 19;
+            _toastText.fontSize = 21;
             _toastText.alignment = TextAnchor.MiddleCenter;
             _toastText.color = TextColor;
             _toastText.raycastTarget = false;

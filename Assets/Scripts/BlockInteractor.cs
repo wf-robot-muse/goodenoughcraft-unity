@@ -60,7 +60,7 @@ namespace GoodEnoughCraft
             var hr = _highlight.GetComponent<MeshRenderer>();
             var highlightMat = new Material(crackMaterial)
             {
-                color = new Color(1f, 1f, 1f, 0.28f),
+                color = new Color(1f, 1f, 1f, 0.08f),
             };
             _highlightMaterial = highlightMat;
             highlightMat.renderQueue = 3001;
@@ -75,7 +75,7 @@ namespace GoodEnoughCraft
             var renderer = _crackOverlay.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = crackMaterial;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            _crackOverlay.transform.localScale = Vector3.one * 1.002f;
+            _crackOverlay.transform.localScale = Vector3.one * 1.012f;
             _crackOverlay.SetActive(false);
             _outline.SetActive(false);
             BuildCrackStages(crackMaterial);
@@ -302,8 +302,13 @@ namespace GoodEnoughCraft
             bool hasTarget = shownHit.Hit && shownHit.Normal != Vector3Int.zero;
             string marking = InputPoller.Settings != null
                 ? InputPoller.Settings.targetMarking : "auto";
-            bool useHighlight = marking == "highlight" ||
-                                (marking == "auto" && TouchState.Active);
+            // Fix round 3 (Wade: weird highlighting on dug/placed
+            // blocks): the touch-auto translucent white cube
+            // whitened the whole targeted block. Minecraft marks
+            // the target with an outline only; auto now does the
+            // same on every device. Explicit "highlight" keeps a
+            // faint fill (alpha 0.08, was 0.28).
+            bool useHighlight = marking == "highlight";
             _outline.SetActive(hasTarget && marking != "off" && !useHighlight);
             _highlight.SetActive(hasTarget && marking != "off" && useHighlight);
             if (hasTarget)
@@ -406,15 +411,18 @@ namespace GoodEnoughCraft
                     "place", InputPoller.SpecCategory.Mouse)) ||
                 InputPoller.HeldByCategory(
                     "place", InputPoller.SpecCategory.Key);
+            if (InputPoller.Pressed("place")) _placeCooldown = 0f;
             if (placeHeld && hasTarget && _placeCooldown <= 0f)
             {
                 if (TryPlace(CurrentHit)) _placeCooldown = PlaceRepeat;
             }
             if (padPlacePressed && hasTarget)
                 TryPlace(CurrentHit);
-            if (TouchState.PlaceTapCount != _placeTapSeen)
+            // Every tap places (Minecraft chain-tapping): consume
+            // the full count delta, not one per frame.
+            while (TouchState.PlaceTapCount != _placeTapSeen)
             {
-                _placeTapSeen = TouchState.PlaceTapCount;
+                _placeTapSeen++;
                 RayHit tapHit = CastFromScreen(TouchState.PlaceScreenPos);
                 if (tapHit.Hit && tapHit.Normal != Vector3Int.zero)
                     TryPlace(tapHit);

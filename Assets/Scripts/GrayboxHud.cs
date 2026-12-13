@@ -47,8 +47,12 @@ namespace GoodEnoughCraft
         {
             float userScale = InputPoller.Settings != null
                 ? InputPoller.Settings.hotbarScale : 1f;
-            float fit = HotbarTwoRows(w, h) ? w / 5.6f : w / 11f;
-            return Mathf.Clamp(Mathf.Min(fit, 76f) * userScale, 40f, 92f);
+            // Fix round 3: still too small on phone. Near-maximum
+            // that fits: 844 landscape -> ~82px slots (10 across,
+            // 3px gaps), 390 portrait -> ~74px (two rows of 5).
+            float fit = HotbarTwoRows(w, h) ? (w - 24f) / 5f
+                                            : (w - 24f) / 10f;
+            return Mathf.Clamp(Mathf.Min(fit, 92f) * userScale, 44f, 104f);
         }
 
         /// <summary>Distance from screen bottom to hotbar top edge
@@ -57,7 +61,7 @@ namespace GoodEnoughCraft
         {
             float slot = HotbarSlotSize(w, h);
             int rows = HotbarTwoRows(w, h) ? 2 : 1;
-            return 12f + rows * (slot + 6f) + 34f;
+            return 12f + rows * (slot + 3f) + 38f;
         }
 
         public static Rect HotbarSlotRect(int index) =>
@@ -70,11 +74,11 @@ namespace GoodEnoughCraft
             int rows = HotbarTwoRows(w, h) ? 2 : 1;
             int col = index % perRow;
             int row = index / perRow; // 0 = bottom row
-            float totalW = perRow * slot + (perRow - 1) * 6f;
+            float totalW = perRow * slot + (perRow - 1) * 3f;
             float x0 = w / 2f - totalW / 2f;
             float bottomY = h - 12f - slot; // GUI top-left origin
-            float y = bottomY - row * (slot + 6f);
-            return new Rect(x0 + col * (slot + 6f), y, slot, slot);
+            float y = bottomY - row * (slot + 3f);
+            return new Rect(x0 + col * (slot + 3f), y, slot, slot);
         }
 
         /// <summary>Hotbar slot at a GUI-space point, or -1.</summary>

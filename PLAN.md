@@ -20,7 +20,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 |---|---|---|---|
 | 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
 | 2 Graybox Feel | signed off | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy succeeded (run 49080285189, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49080285189); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 2 graybox (click-to-play HUD, hotbar, voxel terrain), not the foundation placeholder | Wade, 2026-12-13: "Loop 2 signed off — start Loop 3" |
-| 3 Content + Game Shell | awaiting signoff (gate FAILED 2026-12-13; fix round 1 re-test partial; fix round 2 built, re-test pending) | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play | |
+| 3 Content + Game Shell | awaiting signoff (gate FAILED 2026-12-13; fix round 1 re-test partial; fix round 3 built, re-test pending) | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play | |
 | 4 Visuals | not started | | |
 | 5 Juice + Audio | not started | | |
 | 6 Broken-Check + Handoff | not started | | |
@@ -128,6 +128,39 @@ Fix round 3 list (recorded 2026-12-13; build on Wade's confirmation):
 6. Placing (and digging) mimic Minecraft closely — touch semantics: tap place / hold dig against crosshair target, placement against face, repeat behavior; compare Godot/Minecraft reference and state deltas fixed.
 7. Hotbar still too small on phone — enlarge further for phone browser; selection clarity.
 Carried findings from live verification: Home Back button partly cut off at some window size; snow near blown-out white (Loop 4 tonemapping, note only).
+
+Fix round 3 built 2026-12-13 (Wade confirmed; awaiting re-test; Loop 4 NOT started).
+Root causes / fixes:
+- Phone text: canvas scale floor 0.75 rendered 20-unit text at ~15px.
+  Scale now keyed to short side, 0.95 floor (~19px body, ~57px buttons
+  on 390px phone); narrow rows stack (sliders, manage profile name),
+  button labels shrink-to-fit + auto-height for wrapped lines, titles
+  shrink on narrow. Screenshot-inspected 390x844/844x390/1280x720.
+- Fly follows look pitch (FlyWish: forward = camera forward incl.
+  pitch, strafe horizontal; UP/DOWN vertical trim; desktop W too).
+  Harness proof: pitch +45 forward y 47.9->28.1, pitch -45 y 34.1->83.0.
+- Weird highlighting: touch-auto target marking was a translucent
+  white cube (alpha 0.28) whitening the whole targeted block; auto is
+  now Minecraft-style outline only, explicit highlight alpha 0.08.
+  AO corners softened 0.42->0.55 floor; crack overlay scale 1.012.
+- LAMP: no ON indicator and subtle daylight effect read as dead.
+  LAMP ON green indicator like FLY, flashlight intensity 1.6->2.2.
+  Audit extended: every toggle clicked twice + every slider
+  nudged/restored through EventSystem, logged; all menu/touch
+  buttons audited; lamp on/off proof logged.
+- Minecraft dig/place deltas fixed: mine hold threshold 0.28->0.18s
+  (cracking starts promptly), every tap places (chain-tap count
+  fully consumed, was one/frame), desktop place immediate on press
+  edge then 0.22s repeat. Tap=place at tap point / hold=dig under
+  finger / crack stages / face placement / no place inside player
+  already matched Godot/Minecraft.
+- Hotbar near-maximum fit: 82px slots 844 landscape, 73px portrait
+  two-row, 3px gaps, yellow selection + name pill.
+Evidence: EditMode 40/40 (fly pitch, phone text/hotbar tests);
+Linux build clean; harness screenshots + interaction proof at
+390x844/844x390/1280x720 inspected. Headless frame times are
+software rendering, not device performance; iOS feel/readability
+needs Wade's hands. Snow blown-white remains Loop 4.
 
 ## Open questions
 

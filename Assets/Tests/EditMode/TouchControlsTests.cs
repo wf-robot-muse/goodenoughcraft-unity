@@ -119,6 +119,42 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
+        public void FlyWishFollowsLookPitch()
+        {
+            // Pitch down (+45 in Unity euler) + forward = descend.
+            Vector3 down = PlayerController.FlyWish(
+                Vector2.up, yawDeg: 180f, pitchDeg: 45f);
+            Assert.Less(down.y, -0.5f, "look down + forward descends");
+            Vector3 up = PlayerController.FlyWish(
+                Vector2.up, yawDeg: 180f, pitchDeg: -45f);
+            Assert.Greater(up.y, 0.5f, "look up + forward climbs");
+            Vector3 level = PlayerController.FlyWish(
+                Vector2.up, yawDeg: 180f, pitchDeg: 0f);
+            Assert.AreEqual(0f, level.y, 0.001f);
+            // Strafe stays horizontal even pitched.
+            Vector3 strafe = PlayerController.FlyWish(
+                Vector2.right, yawDeg: 180f, pitchDeg: 45f);
+            Assert.AreEqual(0f, strafe.y, 0.001f);
+        }
+
+        [Test]
+        public void PhoneTextAndHotbarSizes()
+        {
+            // 20-unit body text at phone canvas scale >= 18px.
+            Assert.GreaterOrEqual(20f * ShellUi.CanvasScaleFor(W, H), 18f);
+            Assert.GreaterOrEqual(20f * ShellUi.CanvasScaleFor(390, 844), 18f);
+            Assert.GreaterOrEqual(60f * ShellUi.CanvasScaleFor(390, 844), 54f,
+                "menu button height phone portrait");
+            // Hotbar near-maximum fit (fix round 3).
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(W, H), 80f,
+                "hotbar landscape");
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(390, 844), 72f,
+                "hotbar portrait");
+            Assert.LessOrEqual(TouchControls.MineHoldThreshold, 0.2f,
+                "mining starts promptly on hold");
+        }
+
+        [Test]
         public void AutoJumpToggleMatchesBehavior()
         {
             // Fresh profile: toggle initial value = effective value

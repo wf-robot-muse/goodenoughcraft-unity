@@ -117,6 +117,18 @@ selects, LAMP toggles; menu button audit all screens (min height 45px
 phone); screenshots inspected (touch HUD, hotbar, settings, home).
 Headless frame times are software rendering, not device performance.
 
+Loop 3 fix round 2 re-test (Wade, 2026-12-13, iOS phone browser): "1 and 2 formatting is bad and text is too small to read on the phone in the browser. 5. Flying is better but I want the right hand direction control to point the flying direction. Not just the fly up and down button. 6. What is the green bar? 7. Better. Weird highlighting of certain blocks that are dug and placed. Fix it. 8. Lamp button is not working. All buttons and selections need to be tested. 9. Digging is good. Placing needs to mimic closely how Minecraft game works. Same for digging. 10. Hot bar still too small."
+
+Fix round 3 list (recorded 2026-12-13; build on Wade's confirmation):
+1. Phone-browser formatting bad, text too small to read (title/settings/menus on iPhone) — phone-first type scale/layout, screenshot-verified at iPhone sizes portrait+landscape.
+2. Fly direction follows look direction (right-hand direction control points the flying direction, incl. pitch) — not only UP/DOWN buttons. UP/DOWN remain as vertical trim.
+3. Green bar: explained to Wade (was the Play button with label clipped off-panel in the first Loop 3 build; gone since fix round 1) — drop from questionnaire.
+4. Weird highlighting on certain dug/placed blocks — diagnose (outline/AO/crack/shader) and fix; screenshot evidence.
+5. LAMP button not working on iOS; ALL buttons and selections need testing — full audit again incl. lamp effect visible, selections (hotbar/profile/world/settings toggles/sliders).
+6. Placing (and digging) mimic Minecraft closely — touch semantics: tap place / hold dig against crosshair target, placement against face, repeat behavior; compare Godot/Minecraft reference and state deltas fixed.
+7. Hotbar still too small on phone — enlarge further for phone browser; selection clarity.
+Carried findings from live verification: Home Back button partly cut off at some window size; snow near blown-out white (Loop 4 tonemapping, note only).
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

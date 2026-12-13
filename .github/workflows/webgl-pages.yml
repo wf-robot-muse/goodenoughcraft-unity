@@ -1,0 +1,62 @@
+name: WebGL Pages
+
+# Builds the WebGL player and deploys it to GitHub Pages for instant
+# browser playtesting: https://wf-robot-muse.github.io/goodenoughcraft-unity/
+# Manual dispatch only, so it never contends for the Unity license seat
+# with the main CI matrix. Dispatch it after Unity CI finishes.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-webgl:
+    runs-on: ubuntu-latest
+    container:
+      image: unityci/editor:ubuntu-6000.3.30f1-webgl-4
+    env:
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Activate Unity Personal
+        run: |
+          CLIENT=$(find /opt/unity -name 'Unity.Licensing.Client' -type f | head -1)
+          "$CLIENT" --activate-all --include-personal \
+            --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD"
+      - name: Build WebGL
+        run: |
+          unity-editor -batchmode -nographics -quit \
+            -projectPath "$GITHUB_WORKSPACE" \
+            -executeMethod GoodEnoughCraft.Editor.BuildScript.Build \
+            -buildTarget WebGL \
+            -buildOutput "$GITHUB_WORKSPACE/build/WebGL" \
+            -logFile /dev/stdout
+          ls -lh "$GITHUB_WORKSPACE/build/WebGL"
+      - name: Return license seat
+        if: always()
+        run: |
+          CLIENT=$(find /opt/unity -name 'Unity.Licensing.Client' -type f | head -1)
+          "$CLIENT" --deactivate-all \
+            --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" || true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/WebGL
+
+  deploy:
+    needs: build-webgl
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

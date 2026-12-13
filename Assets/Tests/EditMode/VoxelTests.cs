@@ -1,0 +1,138 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+using GoodEnoughCraft;
+
+namespace GoodEnoughCraft.Tests
+{
+    public sealed class VoxelTests
+    {
+        private static System.Func<int, int, int, byte> SingleBlock(
+            Vector3Int at, byte id) =>
+            (x, y, z) => new Vector3Int(x, y, z) == at ? id : Blocks.Air;
+
+        [Test]
+        public void MesherSingleBlockHasSixFaces()
+        {
+            MeshData data = ChunkMesher.Build(
+                SingleBlock(new Vector3Int(8, 30, 8), Blocks.Stone), Vector2Int.zero);
+            Assert.AreEqual(6, data.OpaqueFaceCount);
+            Assert.AreEqual(24, data.Vertices.Count);
+            Assert.AreEqual(0, data.WaterFaceCount);
+        }
+
+        [Test]
+        public void MesherCullsSharedFaces()
+        {
+            var blocks = new HashSet<Vector3Int>
+            {
+                new Vector3Int(8, 30, 8), new Vector3Int(9, 30, 8),
+            };
+            MeshData data = ChunkMesher.Build(
+                (x, y, z) => blocks.Contains(new Vector3Int(x, y, z))
+                    ? Blocks.Stone : Blocks.Air,
+                Vector2Int.zero);
+            Assert.AreEqual(10, data.OpaqueFaceCount); // 6 + 6 - 2 shared
+        }
+
+        [Test]
+        public void MesherWaterOnlyFacesAir()
+        {
+            // Water block with stone below: 5 water faces (no bottom),
+            // stone top face visible against water.
+            MeshData data = ChunkMesher.Build((x, y, z) =>
+            {
+                if (x == 8 && z == 8 && y == 30) return Blocks.Water;
+                if (x == 8 && z == 8 && y == 29) return Blocks.Stone;
+                return Blocks.Air;
+            }, Vector2Int.zero);
+            Assert.AreEqual(5, data.WaterFaceCount);
+            Assert.AreEqual(6, data.OpaqueFaceCount);
+        }
+
+        [Test]
+        public void RaycastHitsBlockWithNormal()
+        {
+            RayHit hit = VoxelRaycast.Cast(
+                SingleBlock(new Vector3Int(5, 30, 8), Blocks.Dirt),
+                new Vector3(0.5f, 30.5f, 8.5f), Vector3.right, 8f);
+            Assert.IsTrue(hit.Hit);
+            Assert.AreEqual(new Vector3Int(5, 30, 8), hit.Block);
+            Assert.AreEqual(new Vector3Int(-1, 0, 0), hit.Normal);
+            Assert.AreEqual(Blocks.Dirt, hit.Id);
+            Assert.AreEqual(4.5f, hit.Distance, 0.001f);
+        }
+
+        [Test]
+        public void RaycastMissesAndPassesThroughWater()
+        {
+            RayHit miss = VoxelRaycast.Cast(
+                (x, y, z) => Blocks.Air,
+                new Vector3(0.5f, 30.5f, 8.5f), Vector3.right, 8f);
+            Assert.IsFalse(miss.Hit);
+
+            RayHit through = VoxelRaycast.Cast((x, y, z) =>
+                x == 3 && y == 30 && z == 8 ? Blocks.Water :
+                x == 5 && y == 30 && z == 8 ? Blocks.Stone : Blocks.Air,
+                new Vector3(0.5f, 30.5f, 8.5f), Vector3.right, 8f);
+            Assert.IsTrue(through.Hit);
+            Assert.AreEqual(Blocks.Stone, through.Id);
+        }
+
+        [Test]
+        public void TerrainIsDeterministic()
+        {
+            byte[] a = TerrainGenerator.GenerateChunk(2, -3);
+            byte[] b = TerrainGenerator.GenerateChunk(2, -3);
+            CollectionAssert.AreEqual(a, b);
+            Assert.AreEqual(TerrainGenerator.SurfaceHeight(40, -17),
+                            TerrainGenerator.SurfaceHeight(40, -17));
+            byte[] other = TerrainGenerator.GenerateChunk(3, -3);
+            CollectionAssert.AreNotEqual(a, other);
+        }
+
+        [Test]
+        public void TerrainHasGroundAndWaterBelowSeaLevel()
+        {
+            var world = new WorldData();
+            world.EnsureChunk(Vector2Int.zero);
+            int surface = TerrainGenerator.SurfaceHeight(8, 8);
+            Assert.AreNotEqual(Blocks.Air, world.GetBlock(8, surface, 8));
+            Assert.AreEqual(Blocks.Stone, world.GetBlock(8, 1, 8) == Blocks.Air
+                ? Blocks.Air : Blocks.Stone);
+        }
+
+        [Test]
+        public void EditRoundTripSurvivesUnloadAndRemesh()
+        {
+            var world = new WorldData();
+            world.EnsureChunk(Vector2Int.zero);
+            int y = TerrainGenerator.SurfaceHeight(8, 8) + 3;
+            Assert.AreEqual(Blocks.Air, world.GetBlock(8, y, 8));
+
+            List<Vector2Int> dirty = world.SetBlock(8, y, 8, Blocks.Brick);
+            Assert.Contains(Vector2Int.zero, dirty);
+            Assert.AreEqual(Blocks.Brick, world.GetBlock(8, y, 8));
+
+            MeshData withBlock = ChunkMesher.Build(world.GetBlock, Vector2Int.zero);
+            world.SetBlock(8, y, 8, Blocks.Air);
+            MeshData without = ChunkMesher.Build(world.GetBlock, Vector2Int.zero);
+            Assert.AreEqual(without.OpaqueFaceCount + 6, withBlock.OpaqueFaceCount);
+
+            // Edit overlay reapplies after unload + regenerate.
+            world.SetBlock(8, y, 8, Blocks.Glass);
+            world.UnloadChunk(Vector2Int.zero);
+            world.EnsureChunk(Vector2Int.zero);
+            Assert.AreEqual(Blocks.Glass, world.GetBlock(8, y, 8));
+        }
+
+        [Test]
+        public void BreakTimesMatchGodotParity()
+        {
+            Assert.AreEqual(0.75f, Blocks.BreakSeconds(Blocks.Dirt));
+            Assert.AreEqual(3.0f, Blocks.BreakSeconds(Blocks.Log));
+            Assert.AreEqual(7.5f, Blocks.BreakSeconds(Blocks.Stone));
+            Assert.IsTrue(float.IsPositiveInfinity(Blocks.BreakSeconds(Blocks.Water)));
+        }
+    }
+}

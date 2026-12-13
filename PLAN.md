@@ -18,7 +18,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 
 | Loop | State | Gate evidence | Signoff |
 |---|---|---|---|
-| 1 Vision | signed off | Vision draft presented 2026-12-12 | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
+| 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
 | 2 Graybox Feel | not started | | |
 | 3 Content + Game Shell | not started | | |
 | 4 Visuals | not started | | |

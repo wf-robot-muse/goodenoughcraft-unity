@@ -11,7 +11,7 @@ namespace GoodEnoughCraft
     public sealed class VoxelWorld : MonoBehaviour
     {
         public const int ViewRadius = 6;
-        private const int BuildsPerFrame = 3;
+        private const int BuildsPerFrame = 2;
 
         public WorldData Data { get; } = new WorldData();
         public Transform Focus { get; set; }
@@ -108,6 +108,7 @@ namespace GoodEnoughCraft
             for (int dx = -ViewRadius; dx <= ViewRadius; dx++)
             for (int dz = -ViewRadius; dz <= ViewRadius; dz++)
             {
+                if (dx * dx + dz * dz > (ViewRadius + 0.5f) * (ViewRadius + 0.5f)) continue;
                 var coord = center + new Vector2Int(dx, dz);
                 if (!_views.ContainsKey(coord)) _dirty.Add(coord);
             }
@@ -124,6 +125,13 @@ namespace GoodEnoughCraft
                 _views.Remove(coord);
                 _dirty.Remove(coord);
                 Data.UnloadChunk(coord);
+            }
+            // Neighbour data ensured for meshing must not accumulate.
+            foreach (Vector2Int coord in Data.LoadedCoords())
+            {
+                Vector2Int d = coord - center;
+                if (Mathf.Abs(d.x) > ViewRadius + 2 || Mathf.Abs(d.y) > ViewRadius + 2)
+                    Data.UnloadChunk(coord);
             }
         }
     }

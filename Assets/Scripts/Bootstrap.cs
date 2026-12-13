@@ -16,7 +16,9 @@ namespace GoodEnoughCraft
             foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
                 root.SetActive(false);
 
-            Shader shader = Shader.Find("GoodEnoughCraft/GrayboxVertexColor");
+            // Resources/ so the shader is always included in player builds;
+            // Shader.Find alone would be stripped (nothing references it).
+            Shader shader = Resources.Load<Shader>("GrayboxVertexColor");
             if (shader == null) shader = Shader.Find("Sprites/Default");
 
             var opaqueMaterial = new Material(shader) { name = "GrayboxOpaque" };

@@ -28,7 +28,7 @@ namespace GoodEnoughCraft
 
         private void OnGUI()
         {
-            float scale = Mathf.Max(1f, Screen.height / 720f);
+            float scale = Mathf.Max(0.6f, Mathf.Min(Screen.height / 720f, Screen.width / 900f));
             float cx = Screen.width / 2f;
             float cy = Screen.height / 2f;
 
@@ -94,12 +94,14 @@ namespace GoodEnoughCraft
                 fontStyle = FontStyle.Bold,
             };
             helpStyle.normal.textColor = Color.white;
+            Fill(new Rect(6 * scale, 6 * scale, 700 * scale, 76 * scale),
+                 new Color(0f, 0f, 0f, 0.45f));
             string mode = _player.Flying ? "FLY" : "WALK";
             GUI.Label(new Rect(12 * scale, 10 * scale, 640 * scale, 24 * scale),
                       $"GoodEnoughCraft — Loop 2 graybox   [{mode}]", helpStyle);
             helpStyle.fontSize = Mathf.RoundToInt(12 * scale);
             GUI.Label(new Rect(12 * scale, 34 * scale, 760 * scale, 44 * scale),
-                      "WASD move · mouse look · Space jump · Shift sprint · F fly (Space/Ctrl up/down)\n" +
+                      "WASD move · mouse look · Space jump · Shift sprint · F fly (Space/C up/down)\n" +
                       "Hold LMB mine · RMB place · 1-0 / wheel select block · R respawn · Esc release mouse",
                       helpStyle);
 

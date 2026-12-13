@@ -79,13 +79,23 @@ namespace GoodEnoughCraft
                         data.Normals.Add(new Vector3(dir.x, dir.y, dir.z));
                         data.Colors.Add(color);
                     }
-                    var indices = id == Blocks.Water ? data.WaterIndices : data.OpaqueIndices;
+                    var indices = id == Blocks.Water || id == Blocks.Glass
+                        ? data.WaterIndices : data.OpaqueIndices;
                     indices.Add(baseIndex + 0);
                     indices.Add(baseIndex + 1);
                     indices.Add(baseIndex + 2);
                     indices.Add(baseIndex + 0);
                     indices.Add(baseIndex + 2);
                     indices.Add(baseIndex + 3);
+                    if (Blocks.IsSolid(id))
+                    {
+                        data.ColliderIndices.Add(baseIndex + 0);
+                        data.ColliderIndices.Add(baseIndex + 1);
+                        data.ColliderIndices.Add(baseIndex + 2);
+                        data.ColliderIndices.Add(baseIndex + 0);
+                        data.ColliderIndices.Add(baseIndex + 2);
+                        data.ColliderIndices.Add(baseIndex + 3);
+                    }
                 }
             }
             return data;

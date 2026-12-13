@@ -11,6 +11,7 @@ namespace GoodEnoughCraft
         public readonly List<Color> Colors = new List<Color>();
         public readonly List<int> OpaqueIndices = new List<int>();
         public readonly List<int> WaterIndices = new List<int>();
+        public readonly List<int> ColliderIndices = new List<int>();
 
         public int OpaqueFaceCount => OpaqueIndices.Count / 6;
         public int WaterFaceCount => WaterIndices.Count / 6;
@@ -37,7 +38,7 @@ namespace GoodEnoughCraft
             if (Vertices.Count > 65535)
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.SetVertices(Vertices);
-            mesh.SetTriangles(OpaqueIndices, 0);
+            mesh.SetTriangles(ColliderIndices, 0);
             mesh.RecalculateBounds();
             return mesh;
         }

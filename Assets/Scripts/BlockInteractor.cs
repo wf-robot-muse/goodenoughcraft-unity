@@ -113,10 +113,11 @@ namespace GoodEnoughCraft
 
             _breakCooldown -= Time.deltaTime;
             _placeCooldown -= Time.deltaTime;
-            bool active = _player.PointerLocked;
+            bool active = _player.PointerLocked && !_player.SuppressMineUntilRelease;
 
             // Mining.
-            if (active && mouse.leftButton.isPressed && hasTarget && _breakCooldown <= 0f)
+            if (active && mouse.leftButton.isPressed && hasTarget &&
+                CurrentHit.Block.y > 0 && _breakCooldown <= 0f) // y=0 bedrock
             {
                 if (!_mining || _mineTarget != CurrentHit.Block)
                 {

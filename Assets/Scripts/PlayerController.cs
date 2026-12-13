@@ -25,6 +25,7 @@ namespace GoodEnoughCraft
         public Camera Eye { get; private set; }
         public bool Flying { get; private set; }
         public bool PointerLocked => Cursor.lockState == CursorLockMode.Locked;
+        public bool SuppressMineUntilRelease { get; private set; }
 
         private CharacterController _controller;
         private VoxelWorld _world;
@@ -43,7 +44,7 @@ namespace GoodEnoughCraft
             _controller.radius = 0.35f;
             _controller.height = 1.8f;
             _controller.center = new Vector3(0f, 0.9f, 0f);
-            _controller.stepOffset = 0.55f;
+            _controller.stepOffset = 1.05f; // one-block auto-step
             _controller.slopeLimit = 45f;
             _controller.skinWidth = 0.08f;
 
@@ -65,17 +66,16 @@ namespace GoodEnoughCraft
             Mouse mouse = Mouse.current;
             if (keyboard == null || mouse == null) return;
 
+            if (!mouse.leftButton.isPressed) SuppressMineUntilRelease = false;
             if (!PointerLocked && mouse.leftButton.wasPressedThisFrame)
             {
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
-                return; // the locking click never mines
+                SuppressMineUntilRelease = true; // locking click never mines
+                return;
             }
-            if (PointerLocked && keyboard.escapeKey.wasPressedThisFrame)
-            {
-                Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
-            }
+            // Esc exits pointer lock in the browser itself; nothing to do.
+            if (!PointerLocked) return;
 
             if (keyboard.fKey.wasPressedThisFrame)
             {
@@ -112,8 +112,7 @@ namespace GoodEnoughCraft
             Vector3 wish = transform.right * moveInput.x + transform.forward * moveInput.y;
             bool sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
             bool jump = keyboard.spaceKey.isPressed;
-            bool down = keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed
-                        || keyboard.cKey.isPressed;
+            bool down = keyboard.cKey.isPressed; // not Ctrl: Ctrl+W closes the tab
 
             Vector3 velocity;
             if (Flying)
@@ -146,9 +145,13 @@ namespace GoodEnoughCraft
                 velocity = wish * speed + Vector3.up * _verticalVelocity;
             }
 
-            _controller.Move(velocity * Time.deltaTime);
+            // Substep so a frame hitch cannot tunnel through blocks.
+            float dt = Mathf.Min(Time.deltaTime, 0.1f);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(velocity.magnitude * dt / 0.4f));
+            for (int i = 0; i < steps; i++)
+                _controller.Move(velocity * (dt / steps));
 
-            if (transform.position.y < 2f)
+            if (transform.position.y < -8f)
             {
                 _controller.enabled = false;
                 transform.position = _spawn;

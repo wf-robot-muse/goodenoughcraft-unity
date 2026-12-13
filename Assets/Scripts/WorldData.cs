@@ -15,6 +15,8 @@ namespace GoodEnoughCraft
             new Dictionary<Vector2Int, byte[]>();
         private readonly Dictionary<Vector3Int, byte> _edits =
             new Dictionary<Vector3Int, byte>();
+        private readonly Dictionary<Vector2Int, List<Vector3Int>> _editsByChunk =
+            new Dictionary<Vector2Int, List<Vector3Int>>();
 
         public int LoadedChunkCount => _chunks.Count;
         public int EditCount => _edits.Count;
@@ -37,19 +39,22 @@ namespace GoodEnoughCraft
             if (_chunks.TryGetValue(coord, out byte[] existing)) return existing;
             byte[] blocks = TerrainGenerator.GenerateChunk(coord.x, coord.y);
             // Re-apply session edits that fall in this chunk.
-            foreach (KeyValuePair<Vector3Int, byte> edit in _edits)
+            if (_editsByChunk.TryGetValue(coord, out List<Vector3Int> cells))
             {
-                if (ChunkCoordOf(edit.Key.x, edit.Key.z) != coord) continue;
-                int lx = edit.Key.x - coord.x * TerrainGenerator.ChunkSize;
-                int lz = edit.Key.z - coord.y * TerrainGenerator.ChunkSize;
-                if (edit.Key.y < 0 || edit.Key.y >= TerrainGenerator.WorldHeight) continue;
-                blocks[TerrainGenerator.Index(lx, edit.Key.y, lz)] = edit.Value;
+                foreach (Vector3Int cell in cells)
+                {
+                    int lx = cell.x - coord.x * TerrainGenerator.ChunkSize;
+                    int lz = cell.z - coord.y * TerrainGenerator.ChunkSize;
+                    blocks[TerrainGenerator.Index(lx, cell.y, lz)] = _edits[cell];
+                }
             }
             _chunks[coord] = blocks;
             return blocks;
         }
 
         public void UnloadChunk(Vector2Int coord) => _chunks.Remove(coord);
+
+        public List<Vector2Int> LoadedCoords() => new List<Vector2Int>(_chunks.Keys);
 
         public byte GetBlock(int x, int y, int z)
         {
@@ -67,7 +72,15 @@ namespace GoodEnoughCraft
         {
             var dirty = new List<Vector2Int>();
             if (y < 0 || y >= TerrainGenerator.WorldHeight) return dirty;
-            _edits[new Vector3Int(x, y, z)] = id;
+            var cell = new Vector3Int(x, y, z);
+            if (!_edits.ContainsKey(cell))
+            {
+                Vector2Int cellChunk = ChunkCoordOf(x, z);
+                if (!_editsByChunk.TryGetValue(cellChunk, out List<Vector3Int> list))
+                    _editsByChunk[cellChunk] = list = new List<Vector3Int>();
+                list.Add(cell);
+            }
+            _edits[cell] = id;
             Vector2Int coord = ChunkCoordOf(x, z);
             byte[] blocks = EnsureChunk(coord);
             int lx = x - coord.x * TerrainGenerator.ChunkSize;

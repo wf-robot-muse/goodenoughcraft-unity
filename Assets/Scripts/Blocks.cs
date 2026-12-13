@@ -81,7 +81,7 @@ namespace GoodEnoughCraft
                     return face == 1 ? new Color(0.92f, 0.94f, 0.96f)
                          : face == 2 ? new Color(0.45f, 0.32f, 0.20f)
                          : new Color(0.70f, 0.74f, 0.72f);
-                case Glass: return new Color(0.81f, 0.91f, 0.93f);
+                case Glass: return new Color(0.81f, 0.91f, 0.93f, 0.45f);
                 case Cactus:
                     return face == 0 ? new Color(0.23f, 0.50f, 0.21f)
                                      : new Color(0.30f, 0.58f, 0.26f);

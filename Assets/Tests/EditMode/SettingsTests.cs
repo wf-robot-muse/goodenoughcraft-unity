@@ -6,15 +6,38 @@ namespace GoodEnoughCraft.Tests
     public sealed class SettingsTests
     {
         [Test]
-        public void SaveClampsOutOfRangeValues()
+        public void ValidateClampsOutOfRangeValues()
         {
-            Settings.MasterVolume = 7f;
-            Settings.QualityLevel = 99;
-            Settings.Save();
-            Settings.Load();
+            var settings = new GameSettings
+            {
+                musicVolume = 7f,
+                sfxVolume = -2f,
+                menuTextScale = 99f,
+                mouseSensitivity = float.NaN,
+                musicStyle = "bogus",
+                targetMarking = "bogus",
+                syncFolder = new string('x', 5000),
+            };
+            settings.Validate();
+            Assert.AreEqual(1f, settings.musicVolume);
+            Assert.AreEqual(0f, settings.sfxVolume);
+            Assert.AreEqual(1.6f, settings.menuTextScale);
+            Assert.AreEqual(0.12f, settings.mouseSensitivity);
+            Assert.AreEqual("meadow", settings.musicStyle);
+            Assert.AreEqual("auto", settings.targetMarking);
+            Assert.AreEqual(1024, settings.syncFolder.Length);
+        }
 
-            Assert.AreEqual(1f, Settings.MasterVolume);
-            Assert.AreEqual(5, Settings.QualityLevel);
+        [Test]
+        public void DefaultsMatchGodotParity()
+        {
+            var settings = new GameSettings();
+            Assert.AreEqual(0.7f, settings.musicVolume);
+            Assert.AreEqual(0.9f, settings.sfxVolume);
+            Assert.IsFalse(settings.dayNightCycle); // permanent noon default
+            Assert.IsFalse(settings.leftHanded);
+            Assert.IsTrue(settings.AutoJumpEffective(touchAvailable: true));
+            Assert.IsFalse(settings.AutoJumpEffective(touchAvailable: false));
         }
     }
 }

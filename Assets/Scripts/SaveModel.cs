@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+
+namespace GoodEnoughCraft
+{
+    /// <summary>
+    /// Serializable save DTOs (JsonUtility). Layout mirrors the Godot
+    /// original: profiles.json, users/&lt;id&gt;/settings.json,
+    /// users/&lt;id&gt;/worlds.json,
+    /// users/&lt;id&gt;/worlds/&lt;world&gt;/slots/&lt;slot&gt;/
+    /// {manifest,player,edits}.json. All loaded values are untrusted
+    /// and re-validated in ProfileStore / GameSettings.Validate.
+    /// </summary>
+    [Serializable]
+    public sealed class ProfileInfo
+    {
+        public string id = "";
+        public string name = "";
+    }
+
+    [Serializable]
+    public sealed class ProfileList
+    {
+        public List<ProfileInfo> profiles = new List<ProfileInfo>();
+    }
+
+    [Serializable]
+    public sealed class WorldInfo
+    {
+        public string id = "";
+        public string name = "";
+        public int seed;
+        public string seedText = "";
+        public string created = "";
+    }
+
+    [Serializable]
+    public sealed class WorldList
+    {
+        public List<WorldInfo> worlds = new List<WorldInfo>();
+    }
+
+    [Serializable]
+    public sealed class LastContext
+    {
+        public string userId = "";
+        public string worldId = "";
+        public string slot = "";
+    }
+
+    [Serializable]
+    public sealed class SlotManifest
+    {
+        public string format = "goodenoughcraft-slot";
+        public int saveFormatVersion = ProfileStore.SaveFormatVersion;
+        public string gameVersion = ProfileStore.GameVersion;
+        public string savedAt = "";
+        public string userName = "";
+        public string worldName = "";
+        public string slot = "";
+        public int seed;
+    }
+
+    [Serializable]
+    public sealed class PlayerState
+    {
+        public float x, y, z;
+        public float yaw, pitch;
+        public int selectedSlot;
+        public float timeOfDay = 0.5f; // 0..1, 0.5 = noon
+        public bool flashlight;
+        public bool flying;
+        public bool hasState;
+    }
+
+    [Serializable]
+    public sealed class BlockEdit
+    {
+        public int x, y, z;
+        public int id;
+    }
+
+    [Serializable]
+    public sealed class EditList
+    {
+        public List<BlockEdit> edits = new List<BlockEdit>();
+    }
+
+    /// <summary>Everything needed to resume a slot.</summary>
+    public sealed class SlotSaveData
+    {
+        public PlayerState Player = new PlayerState();
+        public List<BlockEdit> Edits = new List<BlockEdit>();
+    }
+
+    [Serializable]
+    public sealed class BindingEntry
+    {
+        public string action = "";
+        public List<string> specs = new List<string>();
+    }
+
+    /// <summary>
+    /// Per-profile settings. Audio fields are stored/wired now; actual
+    /// sound/music playback arrives in Loop 5.
+    /// </summary>
+    [Serializable]
+    public sealed class GameSettings
+    {
+        public float musicVolume = 0.7f;
+        public float sfxVolume = 0.9f;
+        public string musicStyle = "meadow"; // meadow|pines|shore|custom|off
+        public List<string> musicFiles = new List<string>();
+        public string syncFolder = "";
+        public float menuTextScale = 1f;
+        public float hotbarScale = 1f;
+        public float hotbarTextScale = 1f;
+        public bool leftHanded;
+        public bool dayNightCycle; // OFF default: permanent noon (issue #11)
+        public bool autoJumpSet;
+        public bool autoJump;
+        public string targetMarking = "auto"; // auto|outline|highlight|off
+        public float mouseSensitivity = 0.12f; // degrees per pixel
+        public List<BindingEntry> bindings = new List<BindingEntry>();
+
+        public bool AutoJumpEffective(bool touchAvailable) =>
+            autoJumpSet ? autoJump : touchAvailable;
+
+        private static float Clamp(float v, float lo, float hi, float fallback)
+        {
+            if (float.IsNaN(v) || float.IsInfinity(v)) return fallback;
+            return v < lo ? lo : v > hi ? hi : v;
+        }
+
+        private static string Cap(string s, int max) =>
+            string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s.Substring(0, max);
+
+        /// <summary>Clamp/whitelist every field; loaded data is untrusted.</summary>
+        public void Validate()
+        {
+            musicVolume = Clamp(musicVolume, 0f, 1f, 0.7f);
+            sfxVolume = Clamp(sfxVolume, 0f, 1f, 0.9f);
+            menuTextScale = Clamp(menuTextScale, 0.7f, 1.6f, 1f);
+            hotbarScale = Clamp(hotbarScale, 0.7f, 1.6f, 1f);
+            hotbarTextScale = Clamp(hotbarTextScale, 0.7f, 1.6f, 1f);
+            mouseSensitivity = Clamp(mouseSensitivity, 0.03f, 0.4f, 0.12f);
+            syncFolder = Cap(syncFolder, 1024);
+            if (musicStyle != "meadow" && musicStyle != "pines" &&
+                musicStyle != "shore" && musicStyle != "custom" &&
+                musicStyle != "off")
+                musicStyle = "meadow";
+            if (targetMarking != "auto" && targetMarking != "outline" &&
+                targetMarking != "highlight" && targetMarking != "off")
+                targetMarking = "auto";
+            if (musicFiles == null) musicFiles = new List<string>();
+            if (musicFiles.Count > 100)
+                musicFiles.RemoveRange(100, musicFiles.Count - 100);
+            for (int i = 0; i < musicFiles.Count; i++)
+                musicFiles[i] = Cap(musicFiles[i], 1024);
+            if (bindings == null) bindings = new List<BindingEntry>();
+            if (bindings.Count > 64)
+                bindings.RemoveRange(64, bindings.Count - 64);
+            foreach (BindingEntry entry in bindings)
+            {
+                if (entry == null) continue;
+                entry.action = Cap(entry.action, 64);
+                if (entry.specs == null) entry.specs = new List<string>();
+                if (entry.specs.Count > 8)
+                    entry.specs.RemoveRange(8, entry.specs.Count - 8);
+                for (int i = 0; i < entry.specs.Count; i++)
+                    entry.specs[i] = Cap(entry.specs[i], 64);
+            }
+        }
+    }
+}

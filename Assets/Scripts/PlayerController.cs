@@ -6,9 +6,10 @@ namespace GoodEnoughCraft
     /// <summary>
     /// First-person controller with Godot parity constants
     /// (scripts/player.gd): walk 6, sprint 10, fly 22, jump 8.6,
-    /// gravity 28, max fall 45. CharacterController stepOffset gives
-    /// the one-block auto-step. Pointer lock on click (WebGL-safe).
-    /// Gamepad/touch arrive in Loop 3 with the shell.
+    /// gravity 28, max fall 45, swim 0.55x. Input comes through the
+    /// remappable Bindings table (keyboard/mouse/gamepad) plus the
+    /// touch layer state. Pointer lock on click for mouse play;
+    /// gamepad/touch play never requires pointer lock.
     /// </summary>
     public sealed class PlayerController : MonoBehaviour
     {
@@ -19,16 +20,22 @@ namespace GoodEnoughCraft
         public const float Gravity = 28.0f;
         public const float MaxFallSpeed = 45.0f;
         public const float Reach = 8.0f;
-        public const float MouseSensitivity = 0.12f; // degrees per pixel
         public const float EyeHeight = 1.62f;
 
         public Camera Eye { get; private set; }
         public bool Flying { get; private set; }
+        public bool FlashlightOn { get; private set; }
         public bool PointerLocked => Cursor.lockState == CursorLockMode.Locked;
         public bool SuppressMineUntilRelease { get; private set; }
+        /// <summary>False while menus are open; GameApp owns this.</summary>
+        public bool ControlEnabled { get; set; }
+        public float Yaw => _yaw;
+        public float Pitch => _pitch;
+        public bool InWaterNow => InWater();
 
         private CharacterController _controller;
         private VoxelWorld _world;
+        private Light _flashlight;
         private float _yaw;
         private float _pitch;
         private float _verticalVelocity;
@@ -58,43 +65,95 @@ namespace GoodEnoughCraft
             Eye.clearFlags = CameraClearFlags.SolidColor;
             Eye.backgroundColor = new Color(0.62f, 0.78f, 0.90f);
             eyeGo.AddComponent<AudioListener>();
+
+            var lampGo = new GameObject("Flashlight");
+            lampGo.transform.SetParent(eyeGo.transform, false);
+            _flashlight = lampGo.AddComponent<Light>();
+            _flashlight.type = LightType.Spot;
+            _flashlight.spotAngle = 55f;
+            _flashlight.range = 30f;
+            _flashlight.intensity = 60f;
+            _flashlight.color = new Color(1f, 0.95f, 0.85f);
+            _flashlight.enabled = false;
         }
+
+        public void SetFlashlight(bool on)
+        {
+            FlashlightOn = on;
+            if (_flashlight != null) _flashlight.enabled = on;
+        }
+
+        public void SetFlying(bool flying)
+        {
+            Flying = flying;
+            _verticalVelocity = 0f;
+        }
+
+        /// <summary>Restore saved transform/state (slot load).</summary>
+        public void RestoreState(Vector3 position, float yaw, float pitch,
+                                 bool flying, bool flashlight)
+        {
+            if (_controller != null) _controller.enabled = false;
+            transform.position = position;
+            _yaw = yaw;
+            _pitch = Mathf.Clamp(pitch, -89f, 89f);
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            if (Eye != null)
+                Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+            if (_controller != null) _controller.enabled = true;
+            SetFlying(flying);
+            SetFlashlight(flashlight);
+        }
+
+        public void Respawn() =>
+            RestoreState(_spawn, _yaw, 0f, Flying, FlashlightOn);
 
         private void Update()
         {
-            Keyboard keyboard = Keyboard.current;
+            if (!ControlEnabled) return;
             Mouse mouse = Mouse.current;
-            if (keyboard == null || mouse == null) return;
+            bool touchActive = TouchState.Active;
 
-            if (!mouse.leftButton.isPressed) SuppressMineUntilRelease = false;
-            if (!PointerLocked && mouse.leftButton.wasPressedThisFrame)
+            if (mouse != null && !mouse.leftButton.isPressed)
+                SuppressMineUntilRelease = false;
+            // Click-to-lock only for mouse play; touch/gamepad skip it.
+            if (!touchActive && !PointerLocked && mouse != null &&
+                mouse.leftButton.wasPressedThisFrame &&
+                !InputPoller.LastInputWasGamepad)
             {
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
                 SuppressMineUntilRelease = true; // locking click never mines
                 return;
             }
-            // Esc exits pointer lock in the browser itself; nothing to do.
-            if (!PointerLocked) return;
 
-            if (keyboard.fKey.wasPressedThisFrame)
-            {
-                Flying = !Flying;
-                _verticalVelocity = 0f;
-            }
-            if (keyboard.rKey.wasPressedThisFrame)
-            {
-                _controller.enabled = false;
-                transform.position = _spawn;
-                _controller.enabled = true;
-                _verticalVelocity = 0f;
-            }
+            GameSettings settings = InputPoller.Settings;
 
-            if (PointerLocked)
+            if (InputPoller.Pressed("fly_toggle") || TouchState.FlyPressed)
+                SetFlying(!Flying);
+            if (InputPoller.Pressed("flashlight") || TouchState.LampPressed)
+                SetFlashlight(!FlashlightOn);
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard != null && keyboard.rKey.wasPressedThisFrame)
+                Respawn();
+
+            // Look: mouse (pointer-locked), right stick, touch drag.
+            if (PointerLocked && mouse != null)
             {
                 Vector2 delta = mouse.delta.ReadValue();
-                _yaw += delta.x * MouseSensitivity;
-                _pitch = Mathf.Clamp(_pitch - delta.y * MouseSensitivity, -89f, 89f);
+                float sens = settings != null ? settings.mouseSensitivity : 0.12f;
+                _yaw += delta.x * sens;
+                _pitch = Mathf.Clamp(_pitch - delta.y * sens, -89f, 89f);
+            }
+            Vector2 padLook = InputPoller.PadLookDegrees(Time.deltaTime);
+            _yaw += padLook.x;
+            _pitch = Mathf.Clamp(_pitch - padLook.y, -89f, 89f);
+            if (TouchState.LookDelta != Vector2.zero)
+            {
+                const float touchSens = 0.14f;
+                _yaw += TouchState.LookDelta.x * touchSens;
+                _pitch = Mathf.Clamp(
+                    _pitch - TouchState.LookDelta.y * touchSens, -89f, 89f);
             }
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
@@ -102,22 +161,22 @@ namespace GoodEnoughCraft
             // Never fall through ungenerated chunks.
             if (!_world.IsLoadedAt(transform.position)) return;
 
-            Vector2 moveInput = Vector2.zero;
-            if (keyboard.wKey.isPressed) moveInput.y += 1f;
-            if (keyboard.sKey.isPressed) moveInput.y -= 1f;
-            if (keyboard.dKey.isPressed) moveInput.x += 1f;
-            if (keyboard.aKey.isPressed) moveInput.x -= 1f;
-            if (moveInput.sqrMagnitude > 1f) moveInput.Normalize();
-
-            Vector3 wish = transform.right * moveInput.x + transform.forward * moveInput.y;
-            bool sprint = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
-            bool jump = keyboard.spaceKey.isPressed;
-            bool down = keyboard.cKey.isPressed; // not Ctrl: Ctrl+W closes the tab
+            Vector2 moveInput = InputPoller.MoveAxes();
+            if (TouchState.MoveAxes != Vector2.zero)
+                moveInput = TouchState.MoveAxes;
+            Vector3 wish = transform.right * moveInput.x +
+                           transform.forward * moveInput.y;
+            bool sprint = InputPoller.Held("sprint") || TouchState.Sprint;
+            bool jump = InputPoller.Held("jump") || TouchState.JumpHeld;
+            bool flyUp = InputPoller.Held("fly_up") || TouchState.JumpHeld;
+            bool flyDown = InputPoller.Held("fly_down") || TouchState.DownHeld;
+            bool autoJump = settings != null &&
+                            settings.AutoJumpEffective(touchActive);
 
             Vector3 velocity;
             if (Flying)
             {
-                float vertical = (jump ? 1f : 0f) - (down ? 1f : 0f);
+                float vertical = (flyUp ? 1f : 0f) - (flyDown ? 1f : 0f);
                 velocity = wish * FlySpeed + Vector3.up * (vertical * FlySpeed);
                 _verticalVelocity = 0f;
             }
@@ -130,18 +189,23 @@ namespace GoodEnoughCraft
                 {
                     _verticalVelocity = jump
                         ? 4.5f
-                        : Mathf.Max(_verticalVelocity - Gravity * 0.25f * Time.deltaTime, -4f);
+                        : Mathf.Max(_verticalVelocity -
+                                    Gravity * 0.25f * Time.deltaTime, -4f);
                 }
                 else
                 {
-                    if (_controller.isGrounded && jump)
+                    bool wantJump = jump ||
+                        (autoJump && moveInput.sqrMagnitude > 0.01f &&
+                         BlockedAhead(wish));
+                    if (_controller.isGrounded && wantJump)
                         _verticalVelocity = JumpVelocity;
                     else
                         _verticalVelocity = Mathf.Max(
-                            _verticalVelocity - Gravity * Time.deltaTime, -MaxFallSpeed);
+                            _verticalVelocity - Gravity * Time.deltaTime,
+                            -MaxFallSpeed);
                 }
                 float speed = sprint ? SprintSpeed : WalkSpeed;
-                if (inWater) speed *= 0.6f;
+                if (inWater) speed *= 0.55f; // Godot parity
                 velocity = wish * speed + Vector3.up * _verticalVelocity;
             }
 
@@ -151,13 +215,23 @@ namespace GoodEnoughCraft
             for (int i = 0; i < steps; i++)
                 _controller.Move(velocity * (dt / steps));
 
-            if (transform.position.y < -8f)
-            {
-                _controller.enabled = false;
-                transform.position = _spawn;
-                _controller.enabled = true;
-                _verticalVelocity = 0f;
-            }
+            if (transform.position.y < -8f) Respawn();
+        }
+
+        /// <summary>Auto-jump trigger: solid block at foot level ahead,
+        /// clear at head level (stepOffset handles most; this covers
+        /// the cases where the controller snags).</summary>
+        private bool BlockedAhead(Vector3 wish)
+        {
+            if (wish.sqrMagnitude < 0.01f || !_controller.isGrounded)
+                return false;
+            Vector3 ahead = transform.position + wish.normalized * 0.55f;
+            int x = Mathf.FloorToInt(ahead.x);
+            int z = Mathf.FloorToInt(ahead.z);
+            int footY = Mathf.FloorToInt(transform.position.y + 0.2f);
+            return Blocks.IsSolid(_world.GetBlock(x, footY, z)) &&
+                   !Blocks.IsSolid(_world.GetBlock(x, footY + 1, z)) &&
+                   !Blocks.IsSolid(_world.GetBlock(x, footY + 2, z));
         }
 
         private bool InWater()
@@ -171,5 +245,43 @@ namespace GoodEnoughCraft
         public Bounds PlayerBounds =>
             new Bounds(transform.position + Vector3.up * 0.9f,
                        new Vector3(0.7f, 1.8f, 0.7f));
+    }
+
+    /// <summary>
+    /// Touch layer state, written by TouchControls each frame and read
+    /// by the player/interactor. Screen positions are in pixels with
+    /// origin bottom-left (Unity convention).
+    /// </summary>
+    public static class TouchState
+    {
+        public static bool Active;          // touch layer visible/used
+        public static Vector2 MoveAxes;     // joystick, y forward
+        public static bool Sprint;          // joystick pushed to rim
+        public static Vector2 LookDelta;    // pixels this frame
+        public static bool JumpHeld;
+        public static bool DownHeld;
+        public static bool FlyPressed;      // one-frame
+        public static bool LampPressed;     // one-frame
+        public static bool PausePressed;    // one-frame
+        public static bool Mining;          // hold-to-mine in progress
+        public static Vector2 MineScreenPos;
+        public static bool PlaceTapped;     // one-frame, at PlaceScreenPos
+        public static Vector2 PlaceScreenPos;
+        public static int HotbarTapped = -1; // one-frame slot index
+
+        public static void ClearFrame()
+        {
+            LookDelta = Vector2.zero;
+            FlyPressed = LampPressed = PausePressed = PlaceTapped = false;
+            HotbarTapped = -1;
+        }
+
+        public static void Reset()
+        {
+            Active = false;
+            MoveAxes = Vector2.zero;
+            Sprint = JumpHeld = DownHeld = Mining = false;
+            ClearFrame();
+        }
     }
 }

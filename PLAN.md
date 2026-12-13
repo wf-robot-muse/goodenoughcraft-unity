@@ -19,8 +19,8 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 | Loop | State | Gate evidence | Signoff |
 |---|---|---|---|
 | 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
-| 2 Graybox Feel | awaiting signoff | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy succeeded (run 49080285189, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49080285189); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 2 graybox (click-to-play HUD, hotbar, voxel terrain), not the foundation placeholder | |
-| 3 Content + Game Shell | not started | | |
+| 2 Graybox Feel | signed off | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy succeeded (run 49080285189, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49080285189); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 2 graybox (click-to-play HUD, hotbar, voxel terrain), not the foundation placeholder | Wade, 2026-12-13: "Loop 2 signed off — start Loop 3" |
+| 3 Content + Game Shell | in progress | | |
 | 4 Visuals | not started | | |
 | 5 Juice + Audio | not started | | |
 | 6 Broken-Check + Handoff | not started | | |
@@ -29,8 +29,8 @@ States: not started · in progress · awaiting signoff · signed off · skipped 
 
 ## Human-path items (Wade's call, never bot-certified)
 
-- Control feel: Loop 2 graybox awaiting signoff — needs Wade's hands
-- Readability (graybox): needs Wade's eyes at gate
+- Control feel: Loop 2 signed off by Wade 2026-12-13; Loop 3 shell/gamepad/touch feel needs Wade's hands at gate
+- Readability: Loop 3 menus/settings/HUD need Wade's eyes at gate
 - Felt difficulty/pacing: n/a creative sandbox; mining times are parity values
 - Fun: not yet testable
 
@@ -53,6 +53,7 @@ States: not started · in progress · awaiting signoff · signed off · skipped 
 ## Signoff log
 
 - 2026-12-12 — Loop 1 Vision: Wade approved as written ("Approve the vision as written — create the repo").
+- 2026-12-13 — Loop 2 Graybox Feel: Wade signed off ("Loop 2 signed off — start Loop 3").
 
 ## Known issues / deferred
 

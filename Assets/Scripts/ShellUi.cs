@@ -1,0 +1,1132 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
+
+namespace GoodEnoughCraft
+{
+    /// <summary>
+    /// Code-built uGUI shell: front screen, home card, manage
+    /// profiles/worlds/slots, categorized settings with remapping,
+    /// pause menu, dialogs, on-screen keyboard. Opaque panels,
+    /// scrollable lists, high-contrast controls (Godot issues
+    /// #9/#12/#13/#16). Gamepad/touch/mouse all navigate via
+    /// EventSystem + InputSystemUIInputModule; focus is set on open
+    /// and safety-refocused if lost.
+    /// </summary>
+    public sealed class ShellUi : MonoBehaviour
+    {
+        public enum Screen { None, Front, Home, Manage, Settings, Pause }
+
+        public Screen Current { get; private set; } = Screen.None;
+        public bool DialogOpen => _dialogRoot != null && _dialogRoot.activeSelf;
+        public bool RebindCapturing => _rebindAction != null;
+
+        private GameApp _app;
+        private Canvas _canvas;
+        private Font _font;
+        private readonly Dictionary<Screen, GameObject> _screens =
+            new Dictionary<Screen, GameObject>();
+        private GameObject _dialogRoot;
+        private Text _toastText;
+        private float _toastUntil;
+        private string _settingsCategory; // null = root page
+        private Screen _settingsReturn = Screen.Front;
+        private string _rebindAction;
+        private float _rebindReadyAt;
+        private Text _rebindLabel;
+        private InputField _oskTarget;
+        private GameObject _oskRoot;
+        private Text _lastPadLabel;
+
+        private static readonly Color PanelColor = new Color(0.10f, 0.11f, 0.13f, 0.97f);
+        private static readonly Color ButtonColor = new Color(0.20f, 0.23f, 0.28f, 1f);
+        private static readonly Color ButtonHover = new Color(0.30f, 0.36f, 0.44f, 1f);
+        private static readonly Color AccentColor = new Color(0.35f, 0.62f, 0.30f, 1f);
+        private static readonly Color TextColor = Color.white;
+        private static readonly Color DimColor = new Color(0.78f, 0.82f, 0.88f, 1f);
+
+        public void Init(GameApp app)
+        {
+            _app = app;
+            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            var canvasGo = new GameObject("ShellCanvas");
+            canvasGo.transform.SetParent(transform, false);
+            _canvas = canvasGo.AddComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _canvas.sortingOrder = 10;
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1280, 720);
+            scaler.matchWidthOrHeight = 0.5f;
+            canvasGo.AddComponent<GraphicRaycaster>();
+
+            var eventGo = new GameObject("EventSystem");
+            eventGo.transform.SetParent(transform, false);
+            eventGo.AddComponent<EventSystem>();
+            eventGo.AddComponent<InputSystemUIInputModule>();
+
+            foreach (Screen screen in Enum.GetValues(typeof(Screen)))
+            {
+                if (screen == Screen.None) continue;
+                var root = new GameObject(screen + "Screen");
+                root.transform.SetParent(canvasGo.transform, false);
+                Stretch(root.AddComponent<RectTransform>());
+                root.SetActive(false);
+                _screens[screen] = root;
+            }
+            BuildDialog(canvasGo.transform);
+            BuildToast(canvasGo.transform);
+            BuildOsk(canvasGo.transform);
+        }
+
+        // ---------------------------------------------------------- factory
+
+        private static void Stretch(RectTransform rect)
+        {
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+        }
+
+        private GameObject Panel(Transform parent, Vector2 size, Color color)
+        {
+            var go = new GameObject("Panel");
+            go.transform.SetParent(parent, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.sizeDelta = size;
+            var image = go.AddComponent<Image>();
+            image.color = color;
+            return go;
+        }
+
+        private Text Label(Transform parent, string text, int size = 20,
+                           TextAnchor anchor = TextAnchor.MiddleLeft,
+                           Color? color = null, bool bold = false)
+        {
+            var go = new GameObject("Label");
+            go.transform.SetParent(parent, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.sizeDelta = new Vector2(600, size + 14);
+            var label = go.AddComponent<Text>();
+            label.font = _font;
+            label.fontSize = size;
+            label.alignment = anchor;
+            label.color = color ?? TextColor;
+            label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+            label.text = text;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.verticalOverflow = VerticalWrapMode.Overflow;
+            var layout = go.AddComponent<LayoutElement>();
+            layout.minHeight = size + 14;
+            layout.flexibleWidth = 1;
+            return label;
+        }
+
+        private Button MakeButton(Transform parent, string text, Action onClick,
+                                  int fontSize = 20, float height = 52,
+                                  bool accent = false)
+        {
+            var go = new GameObject("Button");
+            go.transform.SetParent(parent, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.sizeDelta = new Vector2(420, height);
+            var image = go.AddComponent<Image>();
+            image.color = accent ? AccentColor : ButtonColor;
+            var button = go.AddComponent<Button>();
+            button.targetGraphic = image;
+            ColorBlock colors = button.colors;
+            colors.normalColor = accent ? AccentColor : ButtonColor;
+            colors.highlightedColor = ButtonHover;
+            colors.selectedColor = ButtonHover;
+            colors.pressedColor = new Color(0.45f, 0.55f, 0.65f, 1f);
+            button.colors = colors;
+            var layout = go.AddComponent<LayoutElement>();
+            layout.minHeight = height;
+            layout.flexibleWidth = 1;
+            Text label = Label(go.transform, text, fontSize,
+                               TextAnchor.MiddleCenter, TextColor, bold: true);
+            Stretch(label.rectTransform);
+            if (onClick != null) button.onClick.AddListener(() => onClick());
+            return button;
+        }
+
+        private GameObject Column(Transform parent, float width, float spacing = 10)
+        {
+            var go = new GameObject("Column");
+            go.transform.SetParent(parent, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.sizeDelta = new Vector2(width, 100);
+            var layout = go.AddComponent<VerticalLayoutGroup>();
+            layout.spacing = spacing;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            layout.padding = new RectOffset(18, 18, 18, 18);
+            var fitter = go.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            return go;
+        }
+
+        private GameObject Row(Transform parent, float spacing = 8)
+        {
+            var go = new GameObject("Row");
+            go.transform.SetParent(parent, false);
+            go.AddComponent<RectTransform>();
+            var layout = go.AddComponent<HorizontalLayoutGroup>();
+            layout.spacing = spacing;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            var element = go.AddComponent<LayoutElement>();
+            element.minHeight = 52;
+            return go;
+        }
+
+        /// <summary>Scrollable column inside a sized panel; returns content.</summary>
+        private Transform ScrollColumn(Transform parent, Vector2 panelSize,
+                                       string title)
+        {
+            GameObject panel = Panel(parent, panelSize, PanelColor);
+            var panelRect = panel.GetComponent<RectTransform>();
+            panelRect.anchorMin = panelRect.anchorMax = new Vector2(0.5f, 0.5f);
+            panelRect.anchoredPosition = Vector2.zero;
+
+            var titleGo = new GameObject("Title");
+            titleGo.transform.SetParent(panel.transform, false);
+            var titleRect = titleGo.AddComponent<RectTransform>();
+            titleRect.anchorMin = new Vector2(0, 1);
+            titleRect.anchorMax = new Vector2(1, 1);
+            titleRect.pivot = new Vector2(0.5f, 1);
+            titleRect.sizeDelta = new Vector2(0, 56);
+            titleRect.anchoredPosition = Vector2.zero;
+            var titleText = titleGo.AddComponent<Text>();
+            titleText.font = _font;
+            titleText.fontSize = 28;
+            titleText.fontStyle = FontStyle.Bold;
+            titleText.alignment = TextAnchor.MiddleCenter;
+            titleText.color = TextColor;
+            titleText.text = title;
+
+            var scrollGo = new GameObject("Scroll");
+            scrollGo.transform.SetParent(panel.transform, false);
+            var scrollRectTransform = scrollGo.AddComponent<RectTransform>();
+            scrollRectTransform.anchorMin = Vector2.zero;
+            scrollRectTransform.anchorMax = Vector2.one;
+            scrollRectTransform.offsetMin = new Vector2(8, 8);
+            scrollRectTransform.offsetMax = new Vector2(-8, -60);
+            var scroll = scrollGo.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 30f;
+
+            var viewport = new GameObject("Viewport");
+            viewport.transform.SetParent(scrollGo.transform, false);
+            Stretch(viewport.AddComponent<RectTransform>());
+            viewport.AddComponent<Image>().color = new Color(0, 0, 0, 0.01f);
+            viewport.AddComponent<Mask>().showMaskGraphic = false;
+            scroll.viewport = viewport.GetComponent<RectTransform>();
+
+            GameObject content = Column(viewport.transform, panelSize.x - 40);
+            var contentRect = content.GetComponent<RectTransform>();
+            contentRect.anchorMin = new Vector2(0, 1);
+            contentRect.anchorMax = new Vector2(1, 1);
+            contentRect.pivot = new Vector2(0.5f, 1);
+            contentRect.anchoredPosition = Vector2.zero;
+            scroll.content = contentRect;
+            return content.transform;
+        }
+
+        private InputField MakeInput(Transform parent, string placeholder,
+                                     string initial = "", int maxLength = 64)
+        {
+            var go = new GameObject("Input");
+            go.transform.SetParent(parent, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.sizeDelta = new Vector2(420, 52);
+            var image = go.AddComponent<Image>();
+            image.color = new Color(0.16f, 0.18f, 0.22f, 1f);
+            var field = go.AddComponent<InputField>();
+            field.characterLimit = maxLength;
+            var layout = go.AddComponent<LayoutElement>();
+            layout.minHeight = 52;
+            layout.flexibleWidth = 1;
+
+            Text text = Label(go.transform, "", 20);
+            Stretch(text.rectTransform);
+            text.rectTransform.offsetMin = new Vector2(12, 4);
+            text.rectTransform.offsetMax = new Vector2(-12, -4);
+            text.supportRichText = false;
+            Text hint = Label(go.transform, placeholder, 20,
+                              TextAnchor.MiddleLeft, DimColor);
+            Stretch(hint.rectTransform);
+            hint.rectTransform.offsetMin = new Vector2(12, 4);
+            hint.rectTransform.offsetMax = new Vector2(-12, -4);
+            field.textComponent = text;
+            field.placeholder = hint;
+            field.text = initial ?? "";
+            // Gamepad/touch users get the on-screen keyboard.
+            var trigger = go.AddComponent<EventTrigger>();
+            var entry = new EventTrigger.Entry
+            {
+                eventID = EventTriggerType.Select,
+            };
+            entry.callback.AddListener(_ =>
+            {
+                if (InputPoller.LastInputWasGamepad || TouchState.Active)
+                    ShowOsk(field);
+            });
+            trigger.triggers.Add(entry);
+            return field;
+        }
+
+        private Toggle MakeToggle(Transform parent, string label, bool value,
+                                  Action<bool> onChanged)
+        {
+            GameObject row = Row(parent);
+            Label(row.transform, label, 20);
+            var go = new GameObject("Toggle");
+            go.transform.SetParent(row.transform, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.sizeDelta = new Vector2(56, 52);
+            var bg = go.AddComponent<Image>();
+            bg.color = new Color(0.16f, 0.18f, 0.22f, 1f); // visible unchecked
+            var toggle = go.AddComponent<Toggle>();
+            toggle.targetGraphic = bg;
+            var checkGo = new GameObject("Check");
+            checkGo.transform.SetParent(go.transform, false);
+            var checkRect = checkGo.AddComponent<RectTransform>();
+            checkRect.anchorMin = new Vector2(0.2f, 0.2f);
+            checkRect.anchorMax = new Vector2(0.8f, 0.8f);
+            checkRect.offsetMin = checkRect.offsetMax = Vector2.zero;
+            var check = checkGo.AddComponent<Image>();
+            check.color = new Color(0.45f, 0.85f, 0.40f, 1f); // high contrast
+            toggle.graphic = check;
+            var layout = go.AddComponent<LayoutElement>();
+            layout.minWidth = 56;
+            layout.flexibleWidth = 0;
+            toggle.isOn = value;
+            if (onChanged != null)
+                toggle.onValueChanged.AddListener(v => onChanged(v));
+            return toggle;
+        }
+
+        private Slider MakeSlider(Transform parent, string label, float value,
+                                  float min, float max,
+                                  Action<float> onChanged,
+                                  Func<float, string> format = null)
+        {
+            GameObject row = Row(parent);
+            Label(row.transform, label, 20);
+            var go = new GameObject("Slider");
+            go.transform.SetParent(row.transform, false);
+            go.AddComponent<RectTransform>();
+            var layout = go.AddComponent<LayoutElement>();
+            layout.minHeight = 52;
+            layout.minWidth = 220;
+            layout.flexibleWidth = 1;
+            var slider = go.AddComponent<Slider>();
+            slider.minValue = min;
+            slider.maxValue = max;
+            // Track + bright fill + big handle (issue #13).
+            var trackGo = new GameObject("Track");
+            trackGo.transform.SetParent(go.transform, false);
+            var trackRect = trackGo.AddComponent<RectTransform>();
+            trackRect.anchorMin = new Vector2(0, 0.35f);
+            trackRect.anchorMax = new Vector2(1, 0.65f);
+            trackRect.offsetMin = trackRect.offsetMax = Vector2.zero;
+            trackGo.AddComponent<Image>().color =
+                new Color(0.16f, 0.18f, 0.22f, 1f);
+            var fillGo = new GameObject("Fill");
+            fillGo.transform.SetParent(trackGo.transform, false);
+            var fillRect = fillGo.AddComponent<RectTransform>();
+            fillRect.anchorMin = Vector2.zero;
+            fillRect.anchorMax = new Vector2(0, 1);
+            fillRect.offsetMin = fillRect.offsetMax = Vector2.zero;
+            fillGo.AddComponent<Image>().color =
+                new Color(0.45f, 0.85f, 0.40f, 1f);
+            slider.fillRect = fillRect;
+            var handleGo = new GameObject("Handle");
+            handleGo.transform.SetParent(go.transform, false);
+            var handleRect = handleGo.AddComponent<RectTransform>();
+            handleRect.sizeDelta = new Vector2(28, 44);
+            var handleImage = handleGo.AddComponent<Image>();
+            handleImage.color = Color.white;
+            slider.handleRect = handleRect;
+            slider.targetGraphic = handleImage;
+            slider.direction = Slider.Direction.LeftToRight;
+
+            Text valueLabel = Label(row.transform, "", 20,
+                                    TextAnchor.MiddleRight);
+            var valueLayout = valueLabel.gameObject.GetComponent<LayoutElement>();
+            valueLayout.minWidth = 90;
+            valueLayout.flexibleWidth = 0;
+            void Refresh(float v) =>
+                valueLabel.text = format != null
+                    ? format(v) : Mathf.RoundToInt(v * 100) + "%";
+            slider.value = value;
+            Refresh(value);
+            slider.onValueChanged.AddListener(v =>
+            {
+                Refresh(v);
+                onChanged?.Invoke(v);
+            });
+            return slider;
+        }
+
+        private static void Clear(Transform parent)
+        {
+            for (int i = parent.childCount - 1; i >= 0; i--)
+                Destroy(parent.GetChild(i).gameObject);
+        }
+
+        // ------------------------------------------------------------ screens
+
+        public void Show(Screen screen)
+        {
+            Current = screen;
+            foreach (KeyValuePair<Screen, GameObject> pair in _screens)
+                pair.Value.SetActive(pair.Key == screen);
+            if (screen == Screen.None) return;
+            switch (screen)
+            {
+                case Screen.Front: BuildFront(); break;
+                case Screen.Home: BuildHome(); break;
+                case Screen.Manage: BuildManage(); break;
+                case Screen.Settings: BuildSettings(); break;
+                case Screen.Pause: BuildPause(); break;
+            }
+            FocusFirst(_screens[screen]);
+        }
+
+        public void HideAll() => Show(Screen.None);
+
+        private void FocusFirst(GameObject root)
+        {
+            Selectable first = root.GetComponentInChildren<Selectable>();
+            if (first != null && EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(first.gameObject);
+        }
+
+        private Transform CenteredColumn(Screen screen, float width)
+        {
+            Transform root = _screens[screen].transform;
+            Clear(root);
+            GameObject panel = Panel(root, new Vector2(width + 36, 620), PanelColor);
+            var rect = panel.GetComponent<RectTransform>();
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = Vector2.zero;
+            GameObject column = Column(panel.transform, width, 14);
+            var colRect = column.GetComponent<RectTransform>();
+            colRect.anchorMin = new Vector2(0, 1);
+            colRect.anchorMax = new Vector2(1, 1);
+            colRect.pivot = new Vector2(0.5f, 1);
+            colRect.anchoredPosition = Vector2.zero;
+            return column.transform;
+        }
+
+        private void BuildFront()
+        {
+            Transform col = CenteredColumn(Screen.Front, 460);
+            Label(col, "GoodEnoughCraft", 44, TextAnchor.MiddleCenter,
+                  TextColor, bold: true);
+            Label(col, "Unity port · Loop 3 shell", 18,
+                  TextAnchor.MiddleCenter, DimColor);
+            MakeButton(col, "Start", () => Show(Screen.Home), 26, 64, accent: true);
+            MakeButton(col, "Settings", () =>
+            {
+                _settingsReturn = Screen.Front;
+                _settingsCategory = null;
+                Show(Screen.Settings);
+            }, 26, 64);
+            Label(col, "Explore · mine · place · build", 16,
+                  TextAnchor.MiddleCenter, DimColor);
+        }
+
+        private void BuildHome()
+        {
+            Transform root = _screens[Screen.Home].transform;
+            Clear(root);
+            Transform col = ScrollColumn(root, new Vector2(720, 640), "Home");
+
+            if (_app.Store.TryGetLastContext(out ProfileInfo lp,
+                    out WorldInfo lw, out string ls))
+            {
+                MakeButton(col,
+                    $"Continue — {lp.name} / {lw.name} / {ls}",
+                    () => _app.Play(lp, lw, ls), 22, 60, accent: true);
+            }
+
+            Label(col, "Profiles", 22, TextAnchor.MiddleLeft, TextColor, true);
+            GameObject chips = Row(col);
+            foreach (ProfileInfo profile in _app.Store.ListProfiles())
+            {
+                ProfileInfo captured = profile;
+                bool selected = profile.id == _app.SelectedProfileId;
+                MakeButton(chips.transform,
+                    (selected ? "● " : "") + profile.name,
+                    () =>
+                    {
+                        _app.SelectProfile(captured.id);
+                        Show(Screen.Home);
+                    }, 18, 48, accent: selected);
+            }
+
+            ProfileInfo current = _app.SelectedProfile;
+            if (current != null)
+            {
+                Label(col, $"Worlds — {current.name}", 22,
+                      TextAnchor.MiddleLeft, TextColor, true);
+                List<WorldInfo> worlds = _app.Store.ListWorlds(current.id);
+                if (worlds.Count == 0)
+                    Label(col, "No worlds yet. Create one in Manage.", 18,
+                          TextAnchor.MiddleLeft, DimColor);
+                foreach (WorldInfo world in worlds)
+                {
+                    WorldInfo captured = world;
+                    string slot = _app.Store.PreferredSlot(current.id, world.id);
+                    GameObject row = Row(col);
+                    Label(row.transform,
+                        $"{world.name}  (seed {world.seedText})", 20);
+                    MakeButton(row.transform, "Play", () =>
+                    {
+                        string useSlot = slot.Length > 0
+                            ? slot
+                            : _app.Store.EnsureSlot(current.id, captured.id, "slot1");
+                        _app.Play(current, captured, useSlot);
+                    }, 20, 52, accent: true);
+                }
+            }
+
+            MakeButton(col, "Manage profiles & worlds…",
+                       () => Show(Screen.Manage));
+            MakeButton(col, "Settings", () =>
+            {
+                _settingsReturn = Screen.Home;
+                _settingsCategory = null;
+                Show(Screen.Settings);
+            });
+            MakeButton(col, "Back", () => Show(Screen.Front));
+        }
+
+        private void BuildManage()
+        {
+            Transform root = _screens[Screen.Manage].transform;
+            Clear(root);
+            Transform col = ScrollColumn(root, new Vector2(760, 650),
+                                         "Manage profiles & worlds");
+
+            Label(col, "Profiles", 22, TextAnchor.MiddleLeft, TextColor, true);
+            foreach (ProfileInfo profile in _app.Store.ListProfiles())
+            {
+                ProfileInfo captured = profile;
+                GameObject row = Row(col);
+                bool selected = profile.id == _app.SelectedProfileId;
+                Label(row.transform, (selected ? "● " : "") + profile.name, 20);
+                MakeButton(row.transform, "Select", () =>
+                {
+                    _app.SelectProfile(captured.id);
+                    Show(Screen.Manage);
+                }, 18, 48);
+                MakeButton(row.transform, "Rename", () =>
+                    ShowPrompt("Rename profile", captured.name, name =>
+                    {
+                        _app.Store.RenameProfile(captured.id, name);
+                        _app.AfterDataChange();
+                        Show(Screen.Manage);
+                    }), 18, 48);
+                MakeButton(row.transform, "Export", () =>
+                    _app.ExportProfile(captured), 18, 48);
+                MakeButton(row.transform, "Delete", () =>
+                    ShowConfirm(
+                        $"Delete profile '{captured.name}' and all its worlds?",
+                        () =>
+                        {
+                            _app.Store.DeleteProfile(captured.id);
+                            _app.AfterDataChange();
+                            Show(Screen.Manage);
+                        }), 18, 48);
+            }
+            GameObject newProfileRow = Row(col);
+            InputField newProfileName = MakeInput(newProfileRow.transform,
+                                                  "New profile name");
+            MakeButton(newProfileRow.transform, "Create profile", () =>
+            {
+                ProfileInfo created =
+                    _app.Store.CreateProfile(newProfileName.text);
+                _app.SelectProfile(created.id);
+                _app.AfterDataChange();
+                Show(Screen.Manage);
+            }, 18, 52, accent: true);
+            MakeButton(col, "Import profile (.zip)…", () => _app.ImportProfile());
+
+            ProfileInfo current = _app.SelectedProfile;
+            if (current != null)
+            {
+                Label(col, $"Worlds — {current.name}", 22,
+                      TextAnchor.MiddleLeft, TextColor, true);
+                foreach (WorldInfo world in _app.Store.ListWorlds(current.id))
+                {
+                    WorldInfo captured = world;
+                    Label(col, $"{world.name}  (seed {world.seedText})", 20,
+                          TextAnchor.MiddleLeft, TextColor, true);
+                    foreach (string slotName in
+                             _app.Store.ListSlots(current.id, world.id))
+                    {
+                        string capturedSlot = slotName;
+                        GameObject slotRow = Row(col);
+                        Label(slotRow.transform, "    Slot: " + slotName, 18);
+                        MakeButton(slotRow.transform, "Play", () =>
+                            _app.Play(current, captured, capturedSlot), 18, 48,
+                            accent: true);
+                        MakeButton(slotRow.transform, "Delete slot", () =>
+                            ShowConfirm($"Delete slot '{capturedSlot}'?", () =>
+                            {
+                                _app.Store.DeleteSlot(current.id, captured.id,
+                                                      capturedSlot);
+                                _app.AfterDataChange();
+                                Show(Screen.Manage);
+                            }), 18, 48);
+                    }
+                    GameObject slotCreate = Row(col);
+                    InputField slotNameInput = MakeInput(slotCreate.transform,
+                                                         "New slot name");
+                    MakeButton(slotCreate.transform, "Create slot", () =>
+                    {
+                        _app.Store.EnsureSlot(current.id, captured.id,
+                                              slotNameInput.text);
+                        _app.AfterDataChange();
+                        Show(Screen.Manage);
+                    }, 18, 52);
+                    MakeButton(col, $"Delete world '{world.name}'", () =>
+                        ShowConfirm(
+                            $"Delete world '{captured.name}' and its slots?",
+                            () =>
+                            {
+                                _app.Store.DeleteWorld(current.id, captured.id);
+                                _app.AfterDataChange();
+                                Show(Screen.Manage);
+                            }), 18, 48);
+                }
+                Label(col, "New world", 20, TextAnchor.MiddleLeft, TextColor, true);
+                InputField worldName = MakeInput(col, "World name");
+                InputField worldSeed = MakeInput(col,
+                    "Seed (number or text, blank = default)");
+                MakeButton(col, "Create world", () =>
+                {
+                    WorldInfo created = _app.Store.CreateWorld(
+                        current.id, worldName.text, worldSeed.text);
+                    if (created != null)
+                        _app.Store.EnsureSlot(current.id, created.id, "slot1");
+                    _app.AfterDataChange();
+                    Show(Screen.Manage);
+                }, 20, 52, accent: true);
+            }
+            MakeButton(col, "Back", () => Show(Screen.Home));
+        }
+
+        // ----------------------------------------------------------- settings
+
+        public void OpenSettings(Screen returnTo)
+        {
+            _settingsReturn = returnTo;
+            _settingsCategory = null;
+            Show(Screen.Settings);
+        }
+
+        private string CategorySummary(string category)
+        {
+            GameSettings s = _app.Settings;
+            switch (category)
+            {
+                case "interface":
+                    return $"Text {Pct(s.menuTextScale)} · Hotbar {Pct(s.hotbarScale)} · Target: {s.targetMarking}";
+                case "controls":
+                    return $"Left-handed: {OnOff(s.leftHanded)} · Auto-jump: {OnOff(s.AutoJumpEffective(TouchState.Active))} · Sensitivity {s.mouseSensitivity:0.00}";
+                case "audio":
+                    return $"Music: {s.musicStyle} · Music {Pct(s.musicVolume)} · Effects {Pct(s.sfxVolume)}";
+                case "gameplay":
+                    return $"Day/night cycle: {OnOff(s.dayNightCycle)}";
+                case "profile":
+                    return WebFileBridge.IsWebGl
+                        ? "Sync folder: not available on WebGL"
+                        : "Sync folder: " + (string.IsNullOrEmpty(s.syncFolder)
+                            ? "(none)" : s.syncFolder);
+                default:
+                    return "";
+            }
+        }
+
+        private static string Pct(float v) => Mathf.RoundToInt(v * 100) + "%";
+        private static string OnOff(bool v) => v ? "On" : "Off";
+
+        private void BuildSettings()
+        {
+            Transform root = _screens[Screen.Settings].transform;
+            Clear(root);
+            GameSettings s = _app.Settings;
+            string profileName = _app.SelectedProfile != null
+                ? _app.SelectedProfile.name : "(no profile)";
+
+            if (_settingsCategory == null)
+            {
+                Transform col = ScrollColumn(root, new Vector2(720, 640),
+                                             "Settings — " + profileName);
+                (string Id, string Title)[] categories =
+                {
+                    ("interface", "Interface"),
+                    ("controls", "Controls"),
+                    ("audio", "Audio & Music"),
+                    ("gameplay", "Gameplay"),
+                    ("profile", "Profile & Data"),
+                };
+                foreach ((string id, string title) in categories)
+                {
+                    string captured = id;
+                    MakeButton(col, title + "\n" + CategorySummary(id), () =>
+                    {
+                        _settingsCategory = captured;
+                        Show(Screen.Settings);
+                    }, 20, 72);
+                }
+                MakeButton(col, "Back", () => Show(_settingsReturn));
+                return;
+            }
+
+            Transform page = ScrollColumn(root, new Vector2(760, 650),
+                                          "Settings — " + _settingsCategory);
+            switch (_settingsCategory)
+            {
+                case "interface":
+                    MakeSlider(page, "Menu text size", s.menuTextScale, 0.7f, 1.6f,
+                        v => { s.menuTextScale = v; _app.SaveSettings(); });
+                    MakeSlider(page, "Hotbar size", s.hotbarScale, 0.7f, 1.6f,
+                        v => { s.hotbarScale = v; _app.SaveSettings(); });
+                    MakeSlider(page, "Hotbar text size", s.hotbarTextScale, 0.7f, 1.6f,
+                        v => { s.hotbarTextScale = v; _app.SaveSettings(); });
+                    Label(page, "Target marking", 20, TextAnchor.MiddleLeft,
+                          TextColor, true);
+                    GameObject markingRow = Row(page);
+                    foreach (string mode in new[] { "auto", "outline", "highlight", "off" })
+                    {
+                        string captured = mode;
+                        MakeButton(markingRow.transform,
+                            (s.targetMarking == mode ? "● " : "") + mode, () =>
+                            {
+                                s.targetMarking = captured;
+                                _app.SaveSettings();
+                                Show(Screen.Settings);
+                            }, 18, 48, accent: s.targetMarking == mode);
+                    }
+                    break;
+
+                case "controls":
+                    MakeToggle(page, "Left-handed touch controls", s.leftHanded,
+                        v => { s.leftHanded = v; _app.SaveSettings(); });
+                    MakeToggle(page, "Auto-jump (step up one block)",
+                        s.AutoJumpEffective(TouchState.Active), v =>
+                        {
+                            s.autoJumpSet = true;
+                            s.autoJump = v;
+                            _app.SaveSettings();
+                        });
+                    MakeSlider(page, "Mouse sensitivity", s.mouseSensitivity,
+                        0.03f, 0.4f,
+                        v => { s.mouseSensitivity = v; _app.SaveSettings(); },
+                        v => v.ToString("0.00"));
+                    _lastPadLabel = Label(page,
+                        "Last gamepad input: " + InputPoller.LastGamepadInput,
+                        18, TextAnchor.MiddleLeft, DimColor);
+                    Label(page, "Bindings (select to rebind)", 20,
+                          TextAnchor.MiddleLeft, TextColor, true);
+                    foreach ((string id, string label) in Bindings.Actions)
+                    {
+                        string captured = id;
+                        GameObject row = Row(page);
+                        Label(row.transform, label, 18);
+                        MakeButton(row.transform,
+                            Bindings.Summary(s, id), () =>
+                            {
+                                _rebindAction = captured;
+                                _rebindReadyAt = Time.time + 0.35f;
+                                ShowRebindDialog(label);
+                            }, 16, 48);
+                    }
+                    MakeButton(page, "Reset all bindings to defaults", () =>
+                        ShowConfirm("Reset all bindings?", () =>
+                        {
+                            Bindings.ResetAll(s);
+                            InputPoller.InvalidateCache();
+                            _app.SaveSettings();
+                            Show(Screen.Settings);
+                        }));
+                    break;
+
+                case "audio":
+                    Label(page,
+                        "Volumes and music choice are saved now; sound and " +
+                        "music playback arrive in Loop 5.", 16,
+                        TextAnchor.MiddleLeft, DimColor);
+                    MakeSlider(page, "Music volume", s.musicVolume, 0f, 1f,
+                        v => { s.musicVolume = v; _app.SaveSettings(); });
+                    MakeSlider(page, "Sound effects volume", s.sfxVolume, 0f, 1f,
+                        v => { s.sfxVolume = v; _app.SaveSettings(); });
+                    Label(page, "Music style", 20, TextAnchor.MiddleLeft,
+                          TextColor, true);
+                    GameObject styleRow = Row(page);
+                    foreach (string style in
+                             new[] { "meadow", "pines", "shore", "custom", "off" })
+                    {
+                        string captured = style;
+                        MakeButton(styleRow.transform,
+                            (s.musicStyle == style ? "● " : "") + style, () =>
+                            {
+                                s.musicStyle = captured;
+                                _app.SaveSettings();
+                                Show(Screen.Settings);
+                            }, 16, 48, accent: s.musicStyle == style);
+                    }
+                    Label(page, "My Music files (mp3/ogg/wav paths)", 20,
+                          TextAnchor.MiddleLeft, TextColor, true);
+                    for (int i = 0; i < s.musicFiles.Count; i++)
+                    {
+                        int captured = i;
+                        GameObject row = Row(page);
+                        Label(row.transform, s.musicFiles[i], 16);
+                        MakeButton(row.transform, "Remove", () =>
+                        {
+                            s.musicFiles.RemoveAt(captured);
+                            _app.SaveSettings();
+                            Show(Screen.Settings);
+                        }, 16, 44);
+                    }
+                    GameObject addRow = Row(page);
+                    InputField musicPath = MakeInput(addRow.transform,
+                        "Path to music file", "", 1024);
+                    MakeButton(addRow.transform, "Add file", () =>
+                    {
+                        string path = (musicPath.text ?? "").Trim();
+                        if (path.Length > 0 && s.musicFiles.Count < 100)
+                        {
+                            s.musicFiles.Add(path);
+                            s.musicStyle = "custom";
+                            _app.SaveSettings();
+                            Show(Screen.Settings);
+                        }
+                    }, 18, 52);
+                    break;
+
+                case "gameplay":
+                    MakeToggle(page, "Day/night cycle (10 minutes)",
+                        s.dayNightCycle, v =>
+                        {
+                            s.dayNightCycle = v;
+                            _app.SaveSettings();
+                            _app.ApplyDayNight();
+                        });
+                    Label(page,
+                        "Off = permanent noon. On resumes the cycle from " +
+                        "the world's saved time.", 16,
+                        TextAnchor.MiddleLeft, DimColor);
+                    break;
+
+                case "profile":
+                    if (WebFileBridge.IsWebGl)
+                    {
+                        Label(page,
+                            "Sync folder is not available in the browser " +
+                            "build. Use Export/Import in Manage instead.",
+                            18, TextAnchor.MiddleLeft, DimColor);
+                    }
+                    else
+                    {
+                        Label(page, "Sync folder", 20,
+                              TextAnchor.MiddleLeft, TextColor, true);
+                        Label(page,
+                            "After every save, GoodEnoughCraft-<profile>.zip " +
+                            "is refreshed in this folder.", 16,
+                            TextAnchor.MiddleLeft, DimColor);
+                        InputField folder = MakeInput(page,
+                            "Folder path (blank = off)", s.syncFolder, 1024);
+                        MakeButton(page, "Save sync folder", () =>
+                        {
+                            s.syncFolder = (folder.text ?? "").Trim();
+                            _app.SaveSettings();
+                            Toast(s.syncFolder.Length == 0
+                                ? "Sync folder off."
+                                : "Sync folder saved.");
+                            Show(Screen.Settings);
+                        }, 18, 52, accent: true);
+                    }
+                    MakeButton(page, "Export this profile (.zip)",
+                        () =>
+                        {
+                            if (_app.SelectedProfile != null)
+                                _app.ExportProfile(_app.SelectedProfile);
+                        });
+                    MakeButton(page, "Import profile (.zip)…",
+                        () => _app.ImportProfile());
+                    break;
+            }
+            MakeButton(page, "Back", () =>
+            {
+                _settingsCategory = null;
+                Show(Screen.Settings);
+            });
+        }
+
+        private void BuildPause()
+        {
+            Transform col = CenteredColumn(Screen.Pause, 460);
+            Label(col, "Paused", 36, TextAnchor.MiddleCenter, TextColor, true);
+            Label(col, _app.SessionLabel, 18, TextAnchor.MiddleCenter, DimColor);
+            MakeButton(col, "Resume", () => _app.ResumeGame(), 24, 60,
+                       accent: true);
+            MakeButton(col, "Settings", () => OpenSettings(Screen.Pause), 24, 60);
+            MakeButton(col, "Save now", () =>
+            {
+                bool ok = _app.SaveSession(showToast: true);
+                if (ok) Toast("Saved.");
+            }, 24, 60);
+            MakeButton(col, "Quit to title", () => _app.QuitToTitle(), 24, 60);
+        }
+
+        // ------------------------------------------------------------ dialogs
+
+        private void BuildDialog(Transform canvas)
+        {
+            _dialogRoot = new GameObject("Dialog");
+            _dialogRoot.transform.SetParent(canvas, false);
+            Stretch(_dialogRoot.AddComponent<RectTransform>());
+            var dim = _dialogRoot.AddComponent<Image>();
+            dim.color = new Color(0, 0, 0, 0.55f);
+            _dialogRoot.SetActive(false);
+        }
+
+        private Transform DialogColumn(string title)
+        {
+            Clear(_dialogRoot.transform);
+            _dialogRoot.SetActive(true);
+            GameObject panel = Panel(_dialogRoot.transform,
+                                     new Vector2(560, 420), PanelColor);
+            var rect = panel.GetComponent<RectTransform>();
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = Vector2.zero;
+            GameObject column = Column(panel.transform, 520, 14);
+            var colRect = column.GetComponent<RectTransform>();
+            colRect.anchorMin = new Vector2(0, 1);
+            colRect.anchorMax = new Vector2(1, 1);
+            colRect.pivot = new Vector2(0.5f, 1);
+            colRect.anchoredPosition = Vector2.zero;
+            Label(column.transform, title, 24, TextAnchor.MiddleCenter,
+                  TextColor, true);
+            return column.transform;
+        }
+
+        public void CloseDialog()
+        {
+            _dialogRoot.SetActive(false);
+            _rebindAction = null;
+            if (Current != Screen.None) FocusFirst(_screens[Current]);
+        }
+
+        public void ShowMessage(string title, string message)
+        {
+            Transform col = DialogColumn(title);
+            Label(col, message, 19, TextAnchor.MiddleCenter);
+            MakeButton(col, "OK", CloseDialog, 20, 56, accent: true);
+            FocusFirst(_dialogRoot);
+        }
+
+        public void ShowConfirm(string message, Action onConfirm)
+        {
+            Transform col = DialogColumn("Confirm");
+            Label(col, message, 20, TextAnchor.MiddleCenter);
+            GameObject row = Row(col);
+            MakeButton(row.transform, "Cancel", CloseDialog, 20, 56);
+            MakeButton(row.transform, "Confirm", () =>
+            {
+                CloseDialog();
+                onConfirm?.Invoke();
+            }, 20, 56, accent: true);
+            FocusFirst(_dialogRoot);
+        }
+
+        public void ShowPrompt(string title, string initial,
+                               Action<string> onSubmit)
+        {
+            Transform col = DialogColumn(title);
+            InputField field = MakeInput(col, title, initial);
+            GameObject row = Row(col);
+            MakeButton(row.transform, "Cancel", CloseDialog, 20, 56);
+            MakeButton(row.transform, "Keyboard", () => ShowOsk(field), 20, 56);
+            MakeButton(row.transform, "OK", () =>
+            {
+                string value = field.text;
+                CloseDialog();
+                onSubmit?.Invoke(value);
+            }, 20, 56, accent: true);
+            FocusFirst(_dialogRoot);
+        }
+
+        private void ShowRebindDialog(string actionLabel)
+        {
+            Transform col = DialogColumn("Rebind: " + actionLabel);
+            _rebindLabel = Label(col,
+                "Press a key, mouse button, or gamepad control…\n" +
+                "Esc cancels. The other device category keeps its defaults.",
+                19, TextAnchor.MiddleCenter);
+            MakeButton(col, "Cancel", CloseDialog, 20, 56);
+            FocusFirst(_dialogRoot);
+        }
+
+        // ---------------------------------------------------------------- OSK
+
+        private void BuildOsk(Transform canvas)
+        {
+            _oskRoot = new GameObject("OnScreenKeyboard");
+            _oskRoot.transform.SetParent(canvas, false);
+            var rect = _oskRoot.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0);
+            rect.anchorMax = new Vector2(0.5f, 0);
+            rect.pivot = new Vector2(0.5f, 0);
+            rect.sizeDelta = new Vector2(760, 300);
+            rect.anchoredPosition = new Vector2(0, 10);
+            var image = _oskRoot.AddComponent<Image>();
+            image.color = PanelColor;
+            _oskRoot.SetActive(false);
+        }
+
+        public void ShowOsk(InputField target)
+        {
+            _oskTarget = target;
+            Clear(_oskRoot.transform);
+            _oskRoot.SetActive(true);
+            GameObject column = Column(_oskRoot.transform, 720, 6);
+            var colRect = column.GetComponent<RectTransform>();
+            colRect.anchorMin = new Vector2(0, 1);
+            colRect.anchorMax = new Vector2(1, 1);
+            colRect.pivot = new Vector2(0.5f, 1);
+            colRect.anchoredPosition = Vector2.zero;
+            string[] rows =
+            {
+                "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM-_",
+            };
+            foreach (string rowText in rows)
+            {
+                GameObject row = Row(column.transform, 4);
+                foreach (char c in rowText)
+                {
+                    char captured = c;
+                    MakeButton(row.transform, c.ToString(), () =>
+                    {
+                        if (_oskTarget != null &&
+                            _oskTarget.text.Length < _oskTarget.characterLimit)
+                            _oskTarget.text += captured;
+                    }, 20, 48);
+                }
+            }
+            GameObject bottom = Row(column.transform, 4);
+            MakeButton(bottom.transform, "Space", () =>
+            {
+                if (_oskTarget != null) _oskTarget.text += " ";
+            }, 18, 48);
+            MakeButton(bottom.transform, "Backspace", () =>
+            {
+                if (_oskTarget != null && _oskTarget.text.Length > 0)
+                    _oskTarget.text =
+                        _oskTarget.text.Substring(0, _oskTarget.text.Length - 1);
+            }, 18, 48);
+            MakeButton(bottom.transform, "Done", () =>
+            {
+                _oskRoot.SetActive(false);
+                _oskTarget = null;
+            }, 18, 48, accent: true);
+            FocusFirst(_oskRoot);
+        }
+
+        // --------------------------------------------------------------- toast
+
+        private void BuildToast(Transform canvas)
+        {
+            var go = new GameObject("Toast");
+            go.transform.SetParent(canvas, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0);
+            rect.anchorMax = new Vector2(0.5f, 0);
+            rect.pivot = new Vector2(0.5f, 0);
+            rect.sizeDelta = new Vector2(900, 48);
+            rect.anchoredPosition = new Vector2(0, 18);
+            var image = go.AddComponent<Image>();
+            image.color = new Color(0, 0, 0, 0.75f);
+            var textGo = new GameObject("ToastText");
+            textGo.transform.SetParent(go.transform, false);
+            Stretch(textGo.AddComponent<RectTransform>());
+            _toastText = textGo.AddComponent<Text>();
+            _toastText.font = _font;
+            _toastText.fontSize = 19;
+            _toastText.alignment = TextAnchor.MiddleCenter;
+            _toastText.color = TextColor;
+            _toastText.transform.parent.gameObject.SetActive(false);
+        }
+
+        public void Toast(string message)
+        {
+            _toastText.text = message;
+            _toastText.transform.parent.gameObject.SetActive(true);
+            _toastUntil = Time.time + 4f;
+        }
+
+        // -------------------------------------------------------------- update
+
+        private void Update()
+        {
+            if (_toastText != null &&
+                _toastText.transform.parent.gameObject.activeSelf &&
+                Time.time > _toastUntil)
+                _toastText.transform.parent.gameObject.SetActive(false);
+
+            if (_lastPadLabel != null && Current == Screen.Settings)
+                _lastPadLabel.text =
+                    "Last gamepad input: " + InputPoller.LastGamepadInput;
+
+            if (_rebindAction != null)
+            {
+                if (Time.time < _rebindReadyAt) return;
+                string spec = InputPoller.CaptureNextInput();
+                if (spec != null)
+                {
+                    if (spec != "key:Escape")
+                    {
+                        Bindings.Rebind(_app.Settings, _rebindAction, spec);
+                        InputPoller.InvalidateCache();
+                        _app.SaveSettings();
+                    }
+                    _rebindAction = null;
+                    CloseDialog();
+                    Show(Screen.Settings);
+                }
+                return;
+            }
+
+            // Safety re-focus: gamepad users must never lose the cursor.
+            if (Current != Screen.None && EventSystem.current != null &&
+                EventSystem.current.currentSelectedGameObject == null &&
+                (InputPoller.LastInputWasGamepad || Gamepad.current != null))
+            {
+                GameObject root = DialogOpen ? _dialogRoot
+                    : _oskRoot.activeSelf ? _oskRoot
+                    : _screens[Current];
+                FocusFirst(root);
+            }
+        }
+    }
+}

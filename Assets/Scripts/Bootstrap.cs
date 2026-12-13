@@ -4,8 +4,8 @@ using UnityEngine.SceneManagement;
 namespace GoodEnoughCraft
 {
     /// <summary>
-    /// Builds the whole graybox in code at startup: world, player,
-    /// interaction, HUD, sun, fog. No hand-edited scene YAML; the
+    /// Builds the game in code at startup: materials, sun, fog, and
+    /// the GameApp shell coordinator. No hand-edited scene YAML; the
     /// template SampleScene objects are disabled and replaced.
     /// </summary>
     public static class Bootstrap
@@ -28,17 +28,11 @@ namespace GoodEnoughCraft
             waterMaterial.SetFloat("_ZWrite", 0f);
             waterMaterial.renderQueue = 3000;
 
-            var outlineMaterial = new Material(shader) { name = "GrayboxOutline" };
-            // Outline/crack cubes carry no vertex colours; tint via _Alpha
-            // plus a dark colour baked by the primitive's default white
-            // vertex colour scaled in the shader is not available, so use
-            // unlit black through Sprites/Default when present.
             Shader spriteShader = Shader.Find("Sprites/Default");
-            if (spriteShader != null)
-            {
-                outlineMaterial = new Material(spriteShader) { color = Color.black };
-            }
-            var crackMaterial = new Material(spriteShader != null ? spriteShader : shader)
+            var outlineMaterial = new Material(
+                spriteShader != null ? spriteShader : shader) { color = Color.black };
+            var crackMaterial = new Material(
+                spriteShader != null ? spriteShader : shader)
             {
                 color = new Color(0f, 0f, 0f, 0.45f),
             };
@@ -57,31 +51,11 @@ namespace GoodEnoughCraft
             sun.intensity = 1.15f;
             sunGo.transform.rotation = Quaternion.Euler(52f, -32f, 0f);
 
-            var worldGo = new GameObject("VoxelWorld");
-            var world = worldGo.AddComponent<VoxelWorld>();
-            world.Init(opaqueMaterial, waterMaterial);
-
-            int spawnSurface = TerrainGenerator.SurfaceHeight(
-                TerrainGenerator.SpawnX, TerrainGenerator.SpawnZ);
-            var spawn = new Vector3(TerrainGenerator.SpawnX + 0.5f,
-                                    spawnSurface + 2.05f,
-                                    TerrainGenerator.SpawnZ + 0.5f);
-            world.BuildImmediate(spawn, 2);
-
-            var playerGo = new GameObject("Player");
-            var player = playerGo.AddComponent<PlayerController>();
-            player.Init(world, spawn);
-            world.Focus = playerGo.transform;
-
-            var interactor = playerGo.AddComponent<BlockInteractor>();
-            interactor.Init(world, player, outlineMaterial, crackMaterial);
-
-            var hudGo = new GameObject("GrayboxHud");
-            var hud = hudGo.AddComponent<GrayboxHud>();
-            hud.Init(player, interactor);
-
-            Debug.Log($"GoodEnoughCraft graybox ready. Spawn {spawn}, " +
-                      $"chunks loaded {world.Data.LoadedChunkCount}.");
+            // Named GameApp: the WebGL import bridge SendMessages here.
+            var appGo = new GameObject("GameApp");
+            var app = appGo.AddComponent<GameApp>();
+            app.Init(opaqueMaterial, waterMaterial, outlineMaterial,
+                     crackMaterial, sun);
         }
     }
 }

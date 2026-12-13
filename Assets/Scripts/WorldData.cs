@@ -5,8 +5,8 @@ namespace GoodEnoughCraft
 {
     /// <summary>
     /// Plain (non-MonoBehaviour) voxel storage: generated chunks plus
-    /// an in-memory edit overlay. Edits survive chunk unload/reload
-    /// for the session; disk persistence is Loop 3. Kept Unity-object
+    /// an edit overlay. Edits survive chunk unload/reload and are
+    /// exported to / imported from the slot save (Loop 3). Kept Unity-object
     /// free so EditMode tests can exercise it directly.
     /// </summary>
     public sealed class WorldData
@@ -33,6 +33,43 @@ namespace GoodEnoughCraft
             FloorDiv(z, TerrainGenerator.ChunkSize));
 
         public bool IsChunkLoaded(Vector2Int coord) => _chunks.ContainsKey(coord);
+
+        /// <summary>All session edits, for slot saving.</summary>
+        public List<BlockEdit> ExportEdits()
+        {
+            var list = new List<BlockEdit>(_edits.Count);
+            foreach (KeyValuePair<Vector3Int, byte> pair in _edits)
+                list.Add(new BlockEdit
+                {
+                    x = pair.Key.x, y = pair.Key.y, z = pair.Key.z,
+                    id = pair.Value,
+                });
+            return list;
+        }
+
+        /// <summary>Replace the edit overlay from a loaded slot save.</summary>
+        public void ImportEdits(List<BlockEdit> edits)
+        {
+            _edits.Clear();
+            _editsByChunk.Clear();
+            _chunks.Clear();
+            if (edits == null) return;
+            foreach (BlockEdit e in edits)
+            {
+                if (e == null || e.y < 0 || e.y >= TerrainGenerator.WorldHeight)
+                    continue;
+                if (e.id < 0 || e.id > Blocks.Cactus) continue;
+                var cell = new Vector3Int(e.x, e.y, e.z);
+                if (!_edits.ContainsKey(cell))
+                {
+                    Vector2Int chunk = ChunkCoordOf(e.x, e.z);
+                    if (!_editsByChunk.TryGetValue(chunk, out List<Vector3Int> cells))
+                        _editsByChunk[chunk] = cells = new List<Vector3Int>();
+                    cells.Add(cell);
+                }
+                _edits[cell] = (byte)e.id;
+            }
+        }
 
         public byte[] EnsureChunk(Vector2Int coord)
         {

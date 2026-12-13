@@ -14,6 +14,12 @@ namespace GoodEnoughCraft
     public static class TerrainGenerator
     {
         public const int Seed = 20261107;
+        /// <summary>Active world seed; GameApp sets it before building.</summary>
+        public static int WorldSeed = Seed;
+        // Godot cave lesson: threshold must sit well below the noise
+        // peak or caves effectively do not exist. Fbm3D here is in
+        // [0,1] centred near 0.5; 0.62 carves connected pockets.
+        public const float CaveThreshold = 0.62f;
         public const int ChunkSize = 16;
         public const int WorldHeight = 64;
         public const int BaseHeight = 24;
@@ -29,14 +35,14 @@ namespace GoodEnoughCraft
 
         public static int SurfaceHeight(int x, int z)
         {
-            float n = VoxelNoise.Fbm2D(x * 0.012f, z * 0.012f, Seed, 3);
+            float n = VoxelNoise.Fbm2D(x * 0.012f, z * 0.012f, WorldSeed, 3);
             float hill = (n - 0.5f) * 2f;
             return BaseHeight + (int)Math.Round(hill * Amplitude);
         }
 
         public static int BiomeAt(int x, int z)
         {
-            float n = VoxelNoise.Fbm2D(x * 0.004f, z * 0.004f, Seed + 777, 2);
+            float n = VoxelNoise.Fbm2D(x * 0.004f, z * 0.004f, WorldSeed + 777, 2);
             float temp = (n - 0.5f) * 2f;
             if (temp < -0.22f) return BiomeSnow;
             if (temp > 0.28f) return BiomeDesert;
@@ -53,7 +59,7 @@ namespace GoodEnoughCraft
             int biome = BiomeAt(x, z);
             if (biome == BiomeDesert) return false;
             float density = biome == BiomeSnow ? 0.006f * 0.4f : 0.006f;
-            return VoxelNoise.Hash01(x, z, 7) < density;
+            return VoxelNoise.Hash01(x, z, 7 + WorldSeed) < density;
         }
 
         public static bool IsCactusColumn(int x, int z)
@@ -61,7 +67,7 @@ namespace GoodEnoughCraft
             if (BiomeAt(x, z) != BiomeDesert) return false;
             if (SurfaceHeight(x, z) <= SeaLevel) return false;
             if (NearSpawn(x, z)) return false;
-            return VoxelNoise.Hash01(x, z, 31) < 0.005f;
+            return VoxelNoise.Hash01(x, z, 31 + WorldSeed) < 0.005f;
         }
 
         /// <summary>Index into a chunk's block array.</summary>
@@ -107,10 +113,17 @@ namespace GoodEnoughCraft
                     else
                     {
                         id = Blocks.Stone;
-                        float ore = VoxelNoise.Hash01(x, y, z, 53);
-                        if (ore < 0.0025f && y < BaseHeight - 6) id = Blocks.GoldOre;
-                        else if (ore < 0.0085f) id = Blocks.IronOre;
-                        else if (ore < 0.0205f) id = Blocks.CoalOre;
+                        // Caves carve the stone layer, never near the
+                        // surface or the bedrock floor.
+                        if (y < surface - 3 && y > 2 && IsCave(x, y, z))
+                            id = Blocks.Air;
+                        if (id == Blocks.Stone)
+                        {
+                            float ore = VoxelNoise.Hash01(x, y, z, 53 + WorldSeed);
+                            if (ore < 0.0025f && y < BaseHeight - 6) id = Blocks.GoldOre;
+                            else if (ore < 0.0085f) id = Blocks.IronOre;
+                            else if (ore < 0.0205f) id = Blocks.CoalOre;
+                        }
                     }
                     blocks[Index(lx, y, lz)] = id;
                 }
@@ -130,6 +143,11 @@ namespace GoodEnoughCraft
             return blocks;
         }
 
+        /// <summary>3D-noise cave test (Godot: freq 0.045, 2 octaves).</summary>
+        public static bool IsCave(int x, int y, int z) =>
+            VoxelNoise.Fbm3D(x * 0.045f, y * 0.045f, z * 0.045f,
+                             WorldSeed + 31337, 2) > CaveThreshold;
+
         private static void SetLocal(byte[] blocks, int originX, int originZ,
                                      int x, int y, int z, byte id, bool onlyAir)
         {
@@ -145,7 +163,7 @@ namespace GoodEnoughCraft
         private static void StampTree(byte[] blocks, int originX, int originZ, int x, int z)
         {
             int surface = SurfaceHeight(x, z);
-            int trunk = 4 + (VoxelNoise.Hash01(x, z, 11) < 0.5f ? 0 : 1);
+            int trunk = 4 + (VoxelNoise.Hash01(x, z, 11 + WorldSeed) < 0.5f ? 0 : 1);
             for (int dy = 1; dy <= trunk; dy++)
                 SetLocal(blocks, originX, originZ, x, surface + dy, z, Blocks.Log, false);
             for (int dy = trunk - 1; dy <= trunk + 1; dy++)
@@ -156,7 +174,7 @@ namespace GoodEnoughCraft
                 {
                     if (dx == 0 && dz == 0 && dy <= trunk) continue;
                     if (Math.Abs(dx) == r && Math.Abs(dz) == r &&
-                        VoxelNoise.Hash01(x + dx, z + dz, 17 + dy) < 0.6f) continue;
+                        VoxelNoise.Hash01(x + dx, z + dz, 17 + dy + WorldSeed) < 0.6f) continue;
                     SetLocal(blocks, originX, originZ, x + dx, surface + dy, z + dz,
                              Blocks.Leaves, true);
                 }
@@ -166,7 +184,7 @@ namespace GoodEnoughCraft
         private static void StampCactus(byte[] blocks, int originX, int originZ, int x, int z)
         {
             int surface = SurfaceHeight(x, z);
-            int height = 2 + (VoxelNoise.Hash01(x, z, 37) < 0.5f ? 0 : 1);
+            int height = 2 + (VoxelNoise.Hash01(x, z, 37 + WorldSeed) < 0.5f ? 0 : 1);
             for (int dy = 1; dy <= height; dy++)
                 SetLocal(blocks, originX, originZ, x, surface + dy, z, Blocks.Cactus, false);
         }

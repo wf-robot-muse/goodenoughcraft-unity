@@ -12,7 +12,25 @@ Linux. Scope and process state live in [PLAN.md](PLAN.md) — the port
 runs as six gated loops (vision, graybox feel, content + shell,
 visuals, juice + audio, broken-check) with owner signoff at each
 gate. Loop 1 (vision: full Godot v0.2.6 parity) was signed off
-2026-12-12.
+2026-12-12; Loop 2 (graybox feel) signed off 2026-12-13.
+
+**Loop 3 (content + game shell):** title flow (Start/Settings front
+screen, home card with Continue, profile chips, Play per world),
+manage profiles/worlds/slots (create/rename/delete, numeric or text
+seeds, no caps), versioned saves under `persistentDataPath`
+(`users/<id>/worlds/<world>/slots/<slot>/` with `manifest.json`,
+edits + player state, autosave 30 s / pause / quit), profile
+export/import as a single `.zip` (import always lands as a new
+profile; WebGL downloads/uploads via the browser, desktop/Android
+use the `exports/` folder + path entry), sync folder refresh after
+each save (desktop), categorized Settings (Interface, Controls,
+Audio & Music, Gameplay, Profile & Data) with per-profile values,
+fully remappable keyboard/mouse/gamepad bindings with
+strip-protection, pause menu, gamepad menu navigation, Minecraft-
+style touch controls with left-handed mirror, caves, flashlight,
+swimming, and optional day/night (off by default). Placeholder
+colours remain until Loop 4; audio playback arrives in Loop 5
+(settings are stored now).
 
 Unity has no equivalent of Godot's Voxel Tools, so chunk
 meshing/streaming here is custom C#.

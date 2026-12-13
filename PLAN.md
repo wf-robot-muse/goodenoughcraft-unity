@@ -79,6 +79,19 @@ Root causes found by before/after screenshots at 1920x1080, 1280x720,
 - EditMode 32/32 (30 + atlas UV + AO tests); Linux build + screenshot
   runs exit 0 at all four resolutions.
 
+Loop 3 re-test (Wade, 2026-12-13, fix-round build live): "1. Better 2. Better 3. Works 4. It does auto jump by default but the setting isn't selected to show that. 5. Fly feature doesn't change elevation correctly. Fly button doesn't enable and disable correctly. Down button doesn't work. Jump button doesn't work. 6. What green bar? 7. Better. Not where I want it to be. 8. Buttons need to be tested. Not working well overall. 9. Better. Extra: block bar at bottom during gameplay is way too small. I can't tell what my current selection is. Note changes and fixes."
+
+Fix round 2 list (recorded 2026-12-13; build on Wade's confirmation):
+1. Auto-jump behaves ON by default but the Settings toggle does not show it selected — setting display/state mismatch; make toggle reflect actual behavior (touch default on must show on).
+2. Fly does not change elevation correctly (touch controls).
+3. FLY button does not enable/disable correctly (toggle state unreliable).
+4. DOWN button does not work.
+5. JUMP button does not work.
+6. Buttons overall not working well — full button audit with interaction proof for every button (menu + touch HUD), not just Start.
+7. Hotbar (block bar) during gameplay way too small; current selection not identifiable — enlarge, clear selection highlight, screenshot-verified at phone/tablet/desktop sizes.
+8. Render: better, not where Wade wants it — Loop 4 criterion stands (noticeably better than Godot); no change to Loop 4 timing.
+Resolved at re-test: 1 formatting better, 2 settings better, 3 save works, 6 green bar gone, 9 digging/placing better.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

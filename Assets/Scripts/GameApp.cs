@@ -22,6 +22,10 @@ namespace GoodEnoughCraft
         public string SelectedProfileId { get; private set; } = "";
         public ProfileInfo SelectedProfile =>
             Store != null ? Store.FindProfile(SelectedProfileId) : null;
+        // Harness/test accessors (interaction proof suite).
+        public PlayerController Player => _player;
+        public BlockInteractor Interactor => _interactor;
+        public TouchControls Touch => _touch;
         public string SessionLabel => _sessionProfile != null
             ? $"{_sessionProfile.name} / {_sessionWorld.name} / {_sessionSlot}"
             : "";
@@ -51,6 +55,7 @@ namespace GoodEnoughCraft
         private string _sessionSlot = "";
         private float _timeOfDay = 0.5f;
         private float _autosaveTimer;
+        private int _pausePressSeen;
         private bool _dirty;
 
         public void Init(Material opaque, Material water, Material outline,
@@ -612,7 +617,7 @@ namespace GoodEnoughCraft
                     _autosaveTimer = 30f;
                     SaveSession(showToast: false);
                 }
-                bool pausePressed = TouchState.PausePressed ||
+                bool pausePressed = ConsumeTouchPause() ||
                     (InputPoller.Pressed("pause") &&
                      !_ui.RebindCapturing);
                 // Esc exits pointer lock in the browser and the key
@@ -634,9 +639,17 @@ namespace GoodEnoughCraft
             {
                 if (_ui.Current == ShellUi.Screen.Pause &&
                     !_ui.DialogOpen &&
-                    (InputPoller.Pressed("pause") || TouchState.PausePressed))
+                    (InputPoller.Pressed("pause") || ConsumeTouchPause()))
                     ResumeGame();
             }
+        }
+
+        private bool ConsumeTouchPause()
+        {
+            if (TouchState.PausePressCount == _pausePressSeen)
+                return false;
+            _pausePressSeen = TouchState.PausePressCount;
+            return true;
         }
 
         private void OnApplicationPause(bool paused)

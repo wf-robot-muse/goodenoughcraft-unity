@@ -1,0 +1,139 @@
+using NUnit.Framework;
+using UnityEngine;
+using GoodEnoughCraft;
+
+namespace GoodEnoughCraft.Tests
+{
+    /// <summary>Loop 3 fix round 2: touch buttons must engage,
+    /// hold, multi-touch, and be finger-sized on a phone.</summary>
+    public sealed class TouchControlsTests
+    {
+        private GameObject _go;
+        private TouchControls _touch;
+        private const int W = 844;  // iPhone landscape CSS px
+        private const int H = 390;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _go = new GameObject("TouchTest");
+            _touch = _go.AddComponent<TouchControls>();
+            TouchState.Reset();
+        }
+
+        [TearDown]
+        public void TearDown() => Object.DestroyImmediate(_go);
+
+        private Vector2 Btn(string name)
+        {
+            Rect r = TouchControls.ButtonRect(name, W, H, left: false);
+            return new Vector2(r.center.x, H - r.center.y);
+        }
+
+        private void Send(params TouchSample[] samples) =>
+            _touch.SimulateTouches(samples, W, H);
+
+        private static TouchSample S(int id, TouchSamplePhase ph, Vector2 p) =>
+            new TouchSample(id, ph, p);
+
+        [Test]
+        public void PhoneTouchTargetsAreFingerSized()
+        {
+            foreach (string name in new[] { "jump", "down", "fly", "lamp", "pause" })
+            {
+                Rect r = TouchControls.ButtonRect(name, W, H, left: false);
+                Assert.GreaterOrEqual(r.width, 56f, name + " width");
+                Assert.GreaterOrEqual(r.height, 56f, name + " height");
+            }
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(W, H), 56f,
+                "hotbar slot landscape");
+            // Portrait: two rows keep slots finger-sized.
+            Assert.IsTrue(GrayboxHud.HotbarTwoRows(390, 844));
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(390, 844), 56f,
+                "hotbar slot portrait");
+            // Menu buttons: 60-unit height at phone canvas scale.
+            Assert.GreaterOrEqual(60f * ShellUi.CanvasScaleFor(W, H), 44f);
+            Assert.GreaterOrEqual(60f * ShellUi.CanvasScaleFor(390, 844), 44f);
+        }
+
+        [Test]
+        public void FlyLampPausePressesLatch()
+        {
+            int fly = TouchState.FlyPressCount;
+            int lamp = TouchState.LampPressCount;
+            int pause = TouchState.PausePressCount;
+            Send(S(1, TouchSamplePhase.Began, Btn("fly")));
+            Send(S(1, TouchSamplePhase.Ended, Btn("fly")));
+            Send(S(2, TouchSamplePhase.Began, Btn("lamp")));
+            Send(S(2, TouchSamplePhase.Ended, Btn("lamp")));
+            Send(S(3, TouchSamplePhase.Began, Btn("pause")));
+            Send(S(3, TouchSamplePhase.Ended, Btn("pause")));
+            Assert.AreEqual(fly + 1, TouchState.FlyPressCount);
+            Assert.AreEqual(lamp + 1, TouchState.LampPressCount);
+            Assert.AreEqual(pause + 1, TouchState.PausePressCount);
+        }
+
+        [Test]
+        public void JumpAndDownHeldFromBeganUntilEnded()
+        {
+            Send(S(1, TouchSamplePhase.Began, Btn("jump")));
+            Assert.IsTrue(TouchState.JumpHeld, "held on Began frame");
+            // Still finger: backend may report no phase change at
+            // all; re-sending Began-less stationary must keep held.
+            Send(S(1, TouchSamplePhase.Stationary, Btn("jump")));
+            Assert.IsTrue(TouchState.JumpHeld);
+            Send(S(1, TouchSamplePhase.Ended, Btn("jump")));
+            Assert.IsFalse(TouchState.JumpHeld);
+
+            Send(S(2, TouchSamplePhase.Began, Btn("down")));
+            Assert.IsTrue(TouchState.DownHeld, "down held on Began");
+            Send(S(2, TouchSamplePhase.Ended, Btn("down")));
+            Assert.IsFalse(TouchState.DownHeld);
+        }
+
+        [Test]
+        public void MultiTouchJoystickPlusJump()
+        {
+            var joy = new Vector2(W * 0.2f, H * 0.45f);
+            Send(S(1, TouchSamplePhase.Began, joy),
+                 S(2, TouchSamplePhase.Began, Btn("jump")));
+            Send(S(1, TouchSamplePhase.Moved, joy + new Vector2(0, 60)),
+                 S(2, TouchSamplePhase.Stationary, Btn("jump")));
+            Assert.Greater(TouchState.MoveAxes.y, 0.5f);
+            Assert.IsTrue(TouchState.JumpHeld);
+            Send(S(1, TouchSamplePhase.Ended, joy),
+                 S(2, TouchSamplePhase.Ended, Btn("jump")));
+            Assert.IsFalse(TouchState.JumpHeld);
+            Assert.AreEqual(Vector2.zero, TouchState.MoveAxes);
+        }
+
+        [Test]
+        public void HotbarTapSelectsSlot()
+        {
+            int before = TouchState.HotbarTapCount;
+            Rect slot = GrayboxHud.HotbarSlotRect(3, W, H);
+            var pos = new Vector2(slot.center.x, H - slot.center.y);
+            Send(S(1, TouchSamplePhase.Began, pos));
+            Assert.AreEqual(before + 1, TouchState.HotbarTapCount);
+            Assert.AreEqual(3, TouchState.HotbarTapped);
+        }
+
+        [Test]
+        public void AutoJumpToggleMatchesBehavior()
+        {
+            // Fresh profile: toggle initial value = effective value
+            // for the same touch-default predicate the player uses.
+            var fresh = new GameSettings();
+            Assert.IsTrue(fresh.AutoJumpEffective(touchAvailable: true),
+                "touch default on, toggle must show on");
+            Assert.IsFalse(fresh.AutoJumpEffective(touchAvailable: false),
+                "desktop default off, toggle must show off");
+            // After the user toggles, stored value wins everywhere.
+            fresh.autoJumpSet = true;
+            fresh.autoJump = false;
+            Assert.IsFalse(fresh.AutoJumpEffective(touchAvailable: true));
+            fresh.autoJump = true;
+            Assert.IsTrue(fresh.AutoJumpEffective(touchAvailable: false));
+        }
+    }
+}

@@ -1,9 +1,24 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 
 namespace GoodEnoughCraft
 {
+    public enum TouchSamplePhase { Began, Moved, Stationary, Ended, Canceled }
+
+    /// <summary>One touch sample; the seam the harness/tests drive.</summary>
+    public struct TouchSample
+    {
+        public int Id;
+        public TouchSamplePhase Phase;
+        public Vector2 Pos; // bottom-left origin pixels
+        public TouchSample(int id, TouchSamplePhase phase, Vector2 pos)
+        {
+            Id = id; Phase = phase; Pos = pos;
+        }
+    }
+
     /// <summary>
     /// Minecraft Bedrock-style touch layer (Godot v0.2.3 parity):
     /// dynamic left-thumb joystick (rim = sprint), drag to look,
@@ -11,11 +26,21 @@ namespace GoodEnoughCraft
     /// with a progress ring, JUMP/FLY/LAMP/DOWN/pause buttons,
     /// tappable hotbar. Left-handed setting mirrors the layout.
     /// Appears automatically on mobile / first touch.
+    ///
+    /// Loop 3 fix round 2 (Wade, iOS): buttons were ~36-58 px on a
+    /// phone (scale floor 0.6) and held state only registered on
+    /// Moved/Stationary phases, so JUMP/DOWN/FLY appeared dead.
+    /// Now: phone-sized targets (JUMP ~86 px+), held state tracked
+    /// by touch id from Began until Ended regardless of phase,
+    /// latched press counters (see TouchState), visible pressed
+    /// state, FLY shows ON/OFF, JUMP reads UP while flying.
     /// </summary>
+    [DefaultExecutionOrder(-100)]
     public sealed class TouchControls : MonoBehaviour
     {
         public bool LayerEnabled { get; set; }
         public System.Func<bool> IsFlying;
+        public System.Func<float> MineProgressProvider;
 
         private bool _seenTouch;
         private int _joyTouchId = -1;
@@ -27,13 +52,22 @@ namespace GoodEnoughCraft
         private float _lookStartTime;
         private bool _lookDragging;
         private bool _lookMining;
-        private readonly System.Collections.Generic.HashSet<int> _buttonTouches =
-            new System.Collections.Generic.HashSet<int>();
+        // touch id -> button name, from Began until Ended/Canceled.
+        private readonly Dictionary<int, string> _buttonByTouch =
+            new Dictionary<int, string>();
+        private readonly HashSet<string> _pressedButtons =
+            new HashSet<string>();
         private Texture2D _white;
+        private float _simulatedAt = -100f;
+        private int _w = 1280;
+        private int _h = 720;
 
-        private float Scale =>
-            Mathf.Clamp(Mathf.Min(Screen.height / 720f, Screen.width / 900f),
-                        0.6f, 2.2f);
+        /// <summary>Touch UI scale. Floor keeps phone targets
+        /// finger-sized: at 844x390 this is 0.9, JUMP = 86 px.</summary>
+        public static float ScaleFor(int w, int h) =>
+            Mathf.Clamp(Mathf.Min(h / 720f, w / 1280f) * 1.6f, 0.9f, 1.5f);
+
+        private float Scale => ScaleFor(_w, _h);
 
         private bool LeftHanded =>
             InputPoller.Settings != null && InputPoller.Settings.leftHanded;
@@ -43,30 +77,41 @@ namespace GoodEnoughCraft
             _white = new Texture2D(1, 1);
             _white.SetPixel(0, 0, Color.white);
             _white.Apply();
-            if (Application.isMobilePlatform) _seenTouch = true;
+            if (Application.isMobilePlatform)
+            {
+                _seenTouch = true;
+                TouchState.SeenEver = true;
+            }
         }
 
-        private Rect ButtonRect(string name)
+        /// <summary>Button rect in GUI space (top-left origin).</summary>
+        public Rect ButtonRect(string name) => ButtonRect(name, _w, _h, LeftHanded);
+
+        public static Rect ButtonRect(string name, int w, int h, bool left)
         {
-            float s = Scale;
-            bool left = LeftHanded;
-            // Buttons sit opposite the joystick side.
-            float sideX = left ? 24 * s : Screen.width - 24 * s;
+            float s = ScaleFor(w, h);
             Rect FromSide(float offsetFromSide, float fromBottom, float size)
             {
                 float x = left ? offsetFromSide
-                               : Screen.width - offsetFromSide - size;
-                return new Rect(x, Screen.height - fromBottom - size, size, size);
+                               : w - offsetFromSide - size;
+                return new Rect(x, h - fromBottom - size, size, size);
             }
+            // Sit above the hotbar (two rows in portrait are taller).
+            float baseFromBottom =
+                GrayboxHud.HotbarTopFromBottom(w, h) - 24f;
             switch (name)
             {
-                case "jump": return FromSide(24 * s, 170 * s, 96 * s);
-                case "down": return FromSide(150 * s, 170 * s, 72 * s);
-                case "fly": return FromSide(28 * s, 330 * s, 60 * s);
-                case "lamp": return FromSide(104 * s, 330 * s, 60 * s);
+                case "jump":
+                    return FromSide(20 * s, baseFromBottom, 96 * s);
+                case "down":
+                    return FromSide(132 * s, baseFromBottom, 80 * s);
+                case "fly":
+                    return FromSide(20 * s, baseFromBottom + 112 * s, 72 * s);
+                case "lamp":
+                    return FromSide(104 * s, baseFromBottom + 112 * s, 72 * s);
                 case "pause":
-                    return new Rect(left ? Screen.width - 76 * s : 16 * s,
-                                    16 * s, 60 * s, 60 * s);
+                    return new Rect(left ? w - 80 * s : 16 * s,
+                                    16 * s, 64 * s, 64 * s);
                 default: return Rect.zero;
             }
         }
@@ -75,26 +120,19 @@ namespace GoodEnoughCraft
         {
             // Joystick half, above the hotbar strip. pos is
             // bottom-left origin, so the hotbar is at LOW y.
-            bool left = LeftHanded;
-            if (pos.y < 100 * Scale) return false;
-            return left ? pos.x > Screen.width * 0.58f
-                        : pos.x < Screen.width * 0.42f;
+            if (pos.y < GrayboxHud.HotbarTopFromBottom(_w, _h) + 8f)
+                return false;
+            return LeftHanded ? pos.x > _w * 0.58f : pos.x < _w * 0.42f;
         }
 
-        /// <summary>
-        /// Drop all tracked touches and held state (pause, disable,
-        /// session end). A finger lifted while the layer was disabled
-        /// never delivers Ended, so without this the player could
-        /// keep moving/mining with no finger down after resume.
-        /// _seenTouch is kept: the layer stays available.
-        /// </summary>
         private void ResetTouchTracking()
         {
             _joyTouchId = -1;
             _lookTouchId = -1;
             _lookDragging = false;
             _lookMining = false;
-            _buttonTouches.Clear();
+            _buttonByTouch.Clear();
+            _pressedButtons.Clear();
             TouchState.MoveAxes = Vector2.zero;
             TouchState.Sprint = false;
             TouchState.JumpHeld = false;
@@ -111,7 +149,11 @@ namespace GoodEnoughCraft
 
         private void Update()
         {
-            TouchState.ClearFrame();
+            // Harness simulation in progress: do not let the empty
+            // device poll prune simulated held touches.
+            if (Time.time - _simulatedAt < 3f) return;
+            _w = Screen.width;
+            _h = Screen.height;
             Touchscreen screen = Touchscreen.current;
             if (!LayerEnabled || screen == null)
             {
@@ -119,91 +161,136 @@ namespace GoodEnoughCraft
                 TouchState.Active = false;
                 return;
             }
-            if (screen.touches.Count > 0 &&
-                screen.touches[0].phase.ReadValue() !=
-                    UnityEngine.InputSystem.TouchPhase.None)
-                _seenTouch = true;
-            TouchState.Active = _seenTouch;
-            if (!_seenTouch) return;
-
-            bool jumpHeld = false, downHeld = false;
-            var presentIds = new System.Collections.Generic.HashSet<int>();
+            var samples = new List<TouchSample>();
             foreach (TouchControl touch in screen.touches)
             {
                 var phase = touch.phase.ReadValue();
-                if (phase == UnityEngine.InputSystem.TouchPhase.None) continue;
-                int id = touch.touchId.ReadValue();
-                presentIds.Add(id);
-                Vector2 pos = touch.position.ReadValue(); // bottom-left origin
-                Vector2 guiPos = new Vector2(pos.x, Screen.height - pos.y);
+                if (phase == UnityEngine.InputSystem.TouchPhase.None)
+                    continue;
+                samples.Add(new TouchSample(
+                    touch.touchId.ReadValue(),
+                    phase == UnityEngine.InputSystem.TouchPhase.Began
+                        ? TouchSamplePhase.Began
+                    : phase == UnityEngine.InputSystem.TouchPhase.Moved
+                        ? TouchSamplePhase.Moved
+                    : phase == UnityEngine.InputSystem.TouchPhase.Stationary
+                        ? TouchSamplePhase.Stationary
+                    : phase == UnityEngine.InputSystem.TouchPhase.Ended
+                        ? TouchSamplePhase.Ended
+                        : TouchSamplePhase.Canceled,
+                    touch.position.ReadValue()));
+            }
+            ProcessTouches(samples);
+        }
 
-                if (phase == UnityEngine.InputSystem.TouchPhase.Began)
+        /// <summary>Harness/test seam: drive the real touch logic
+        /// with synthesized samples at a given screen size.</summary>
+        public void SimulateTouches(IReadOnlyList<TouchSample> samples,
+                                    int width, int height)
+        {
+            _w = width;
+            _h = height;
+            _simulatedAt = Time.time;
+            LayerEnabled = true;
+            ProcessTouches(samples);
+        }
+
+        private void ProcessTouches(IReadOnlyList<TouchSample> samples)
+        {
+            if (samples.Count > 0)
+            {
+                _seenTouch = true;
+                TouchState.SeenEver = true;
+            }
+            TouchState.Active = _seenTouch;
+            if (!_seenTouch) return;
+
+            var presentIds = new HashSet<int>();
+            foreach (TouchSample touch in samples)
+            {
+                presentIds.Add(touch.Id);
+                Vector2 pos = touch.Pos; // bottom-left origin
+                Vector2 guiPos = new Vector2(pos.x, _h - pos.y);
+
+                switch (touch.Phase)
                 {
-                    InputPoller.NoteTouch();
-                    if (HandleButtonPress(guiPos))
+                    case TouchSamplePhase.Began:
                     {
-                        _buttonTouches.Add(id);
-                        continue;
-                    }
-                    int slot = GrayboxHud.HotbarSlotAt(guiPos);
-                    if (slot >= 0)
-                    {
-                        TouchState.HotbarTapped = slot;
-                        _buttonTouches.Add(id);
-                        continue;
-                    }
-                    if (_joyTouchId < 0 && InMoveZone(pos))
-                    {
-                        _joyTouchId = id;
-                        _joyOrigin = pos;
-                        _joyPos = pos;
-                    }
-                    else if (_lookTouchId < 0)
-                    {
-                        _lookTouchId = id;
-                        _lookStart = pos;
-                        _lookLast = pos;
-                        _lookStartTime = Time.time;
-                        _lookDragging = false;
-                        _lookMining = false;
-                    }
-                }
-                else if (phase == UnityEngine.InputSystem.TouchPhase.Moved ||
-                         phase == UnityEngine.InputSystem.TouchPhase.Stationary)
-                {
-                    if (id == _joyTouchId) _joyPos = pos;
-                    else if (id == _lookTouchId)
-                    {
-                        if (!_lookMining && !_lookDragging &&
-                            Vector2.Distance(pos, _lookStart) > 18 * Scale)
-                            _lookDragging = true;
-                        if (_lookDragging)
-                            TouchState.LookDelta += pos - _lookLast;
-                        _lookLast = pos;
-                    }
-                    if (_buttonTouches.Contains(id))
-                    {
-                        if (ButtonRect("jump").Contains(guiPos)) jumpHeld = true;
-                        if (ButtonRect("down").Contains(guiPos)) downHeld = true;
-                    }
-                }
-                else if (phase == UnityEngine.InputSystem.TouchPhase.Ended ||
-                         phase == UnityEngine.InputSystem.TouchPhase.Canceled)
-                {
-                    if (id == _joyTouchId) _joyTouchId = -1;
-                    else if (id == _lookTouchId)
-                    {
-                        float held = Time.time - _lookStartTime;
-                        if (!_lookDragging && !_lookMining && held < 0.28f &&
-                            phase == UnityEngine.InputSystem.TouchPhase.Ended)
+                        InputPoller.NoteTouch();
+                        string button = ButtonAt(guiPos);
+                        if (button != null)
                         {
-                            TouchState.PlaceTapped = true;
-                            TouchState.PlaceScreenPos = pos;
+                            _buttonByTouch[touch.Id] = button;
+                            _pressedButtons.Add(button);
+                            if (button == "pause")
+                                TouchState.PausePressCount++;
+                            else if (button == "fly")
+                                TouchState.FlyPressCount++;
+                            else if (button == "lamp")
+                                TouchState.LampPressCount++;
+                            continue;
                         }
-                        _lookTouchId = -1;
-                        _lookMining = false;
+                        int slot = GrayboxHud.HotbarSlotAt(guiPos, _w, _h);
+                        if (slot >= 0)
+                        {
+                            TouchState.HotbarTapped = slot;
+                            TouchState.HotbarTapCount++;
+                            _buttonByTouch[touch.Id] = "hotbar";
+                            continue;
+                        }
+                        if (_joyTouchId < 0 && InMoveZone(pos))
+                        {
+                            _joyTouchId = touch.Id;
+                            _joyOrigin = pos;
+                            _joyPos = pos;
+                        }
+                        else if (_lookTouchId < 0)
+                        {
+                            _lookTouchId = touch.Id;
+                            _lookStart = pos;
+                            _lookLast = pos;
+                            _lookStartTime = Time.time;
+                            _lookDragging = false;
+                            _lookMining = false;
+                        }
+                        break;
                     }
-                    _buttonTouches.Remove(id);
+                    case TouchSamplePhase.Moved:
+                    case TouchSamplePhase.Stationary:
+                    {
+                        if (touch.Id == _joyTouchId) _joyPos = pos;
+                        else if (touch.Id == _lookTouchId)
+                        {
+                            if (!_lookMining && !_lookDragging &&
+                                Vector2.Distance(pos, _lookStart) >
+                                    18 * Scale)
+                                _lookDragging = true;
+                            if (_lookDragging)
+                                TouchState.LookDelta += pos - _lookLast;
+                            _lookLast = pos;
+                        }
+                        break;
+                    }
+                    case TouchSamplePhase.Ended:
+                    case TouchSamplePhase.Canceled:
+                    {
+                        if (touch.Id == _joyTouchId) _joyTouchId = -1;
+                        else if (touch.Id == _lookTouchId)
+                        {
+                            float held = Time.time - _lookStartTime;
+                            if (!_lookDragging && !_lookMining &&
+                                held < 0.28f &&
+                                touch.Phase == TouchSamplePhase.Ended)
+                            {
+                                TouchState.PlaceTapCount++;
+                                TouchState.PlaceScreenPos = pos;
+                            }
+                            _lookTouchId = -1;
+                            _lookMining = false;
+                        }
+                        _buttonByTouch.Remove(touch.Id);
+                        break;
+                    }
                 }
             }
 
@@ -217,7 +304,20 @@ namespace GoodEnoughCraft
                 _lookMining = false;
                 _lookDragging = false;
             }
-            _buttonTouches.RemoveWhere(id => !presentIds.Contains(id));
+            var vanished = new List<int>();
+            foreach (int id in _buttonByTouch.Keys)
+                if (!presentIds.Contains(id)) vanished.Add(id);
+            foreach (int id in vanished) _buttonByTouch.Remove(id);
+
+            // Held/pressed state from tracked button touches: true
+            // from Began until Ended, whatever phase the backend
+            // reports for a still finger (the old Moved/Stationary-
+            // only check is why JUMP/DOWN read as dead on iOS).
+            _pressedButtons.Clear();
+            foreach (string button in _buttonByTouch.Values)
+                _pressedButtons.Add(button);
+            TouchState.JumpHeld = _pressedButtons.Contains("jump");
+            TouchState.DownHeld = _pressedButtons.Contains("down");
 
             // Hold-to-mine: still press past the threshold.
             if (_lookTouchId >= 0 && !_lookDragging &&
@@ -241,29 +341,21 @@ namespace GoodEnoughCraft
                 TouchState.MoveAxes = Vector2.zero;
                 TouchState.Sprint = false;
             }
-            TouchState.JumpHeld = jumpHeld;
-            TouchState.DownHeld = downHeld;
         }
 
-        private bool HandleButtonPress(Vector2 guiPos)
+        private string ButtonAt(Vector2 guiPos)
         {
-            if (ButtonRect("pause").Contains(guiPos))
+            // Slightly expanded hit rects: fingers are not cursors.
+            float pad = 10 * Scale;
+            foreach (string name in new[]
+                     { "pause", "fly", "lamp", "jump", "down" })
             {
-                TouchState.PausePressed = true;
-                return true;
+                Rect r = ButtonRect(name);
+                r.xMin -= pad; r.xMax += pad;
+                r.yMin -= pad; r.yMax += pad;
+                if (r.Contains(guiPos)) return name;
             }
-            if (ButtonRect("fly").Contains(guiPos))
-            {
-                TouchState.FlyPressed = true;
-                return true;
-            }
-            if (ButtonRect("lamp").Contains(guiPos))
-            {
-                TouchState.LampPressed = true;
-                return true;
-            }
-            return ButtonRect("jump").Contains(guiPos) ||
-                   ButtonRect("down").Contains(guiPos);
+            return null;
         }
 
         private void Fill(Rect rect, Color color)
@@ -274,14 +366,25 @@ namespace GoodEnoughCraft
             GUI.color = old;
         }
 
-        private void DrawButton(string name, string label)
+        private void DrawButton(string name, string label, bool active = false)
         {
             Rect rect = ButtonRect(name);
-            Fill(rect, new Color(0f, 0f, 0f, 0.38f));
+            bool pressed = _pressedButtons.Contains(name);
+            Color bg = pressed ? new Color(0.45f, 0.70f, 0.95f, 0.75f)
+                     : active ? new Color(0.25f, 0.62f, 0.28f, 0.65f)
+                     : new Color(0f, 0f, 0f, 0.42f);
+            Fill(rect, bg);
+            float b = 2.5f * Scale;
+            Color border = pressed || active
+                ? Color.white : new Color(1f, 1f, 1f, 0.55f);
+            Fill(new Rect(rect.x, rect.y, rect.width, b), border);
+            Fill(new Rect(rect.x, rect.yMax - b, rect.width, b), border);
+            Fill(new Rect(rect.x, rect.y, b, rect.height), border);
+            Fill(new Rect(rect.xMax - b, rect.y, b, rect.height), border);
             var style = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.RoundToInt(15 * Scale),
+                fontSize = Mathf.RoundToInt(17 * Scale),
                 fontStyle = FontStyle.Bold,
             };
             style.normal.textColor = Color.white;
@@ -291,48 +394,47 @@ namespace GoodEnoughCraft
         private void OnGUI()
         {
             if (!LayerEnabled || !_seenTouch) return;
+            _w = Screen.width;
+            _h = Screen.height;
             float s = Scale;
-            DrawButton("jump", "JUMP");
-            if (IsFlying != null && IsFlying()) DrawButton("down", "DOWN");
-            DrawButton("fly", "FLY");
+            bool flying = IsFlying != null && IsFlying();
+            DrawButton("jump", flying ? "UP" : "JUMP");
+            if (flying) DrawButton("down", "DOWN");
+            DrawButton("fly", flying ? "FLY\nON" : "FLY", active: flying);
             DrawButton("lamp", "LAMP");
             DrawButton("pause", "II");
 
             if (_joyTouchId >= 0)
             {
                 float radius = 70 * s;
-                var originGui = new Vector2(_joyOrigin.x,
-                                            Screen.height - _joyOrigin.y);
+                var originGui = new Vector2(_joyOrigin.x, _h - _joyOrigin.y);
                 Fill(new Rect(originGui.x - radius, originGui.y - radius,
                               radius * 2, radius * 2),
                      new Color(1f, 1f, 1f, 0.10f));
-                Vector2 knob = _joyPos;
-                var knobGui = new Vector2(knob.x, Screen.height - knob.y);
+                var knobGui = new Vector2(_joyPos.x, _h - _joyPos.y);
                 float kr = 30 * s;
                 Fill(new Rect(knobGui.x - kr, knobGui.y - kr, kr * 2, kr * 2),
                      new Color(1f, 1f, 1f, 0.35f));
             }
 
-            // Mine progress ring at the finger (arc approximated by
-            // segments; fraction filled clockwise from top).
             if (TouchState.Mining && MineProgressProvider != null)
             {
                 float fraction = MineProgressProvider();
                 var center = new Vector2(TouchState.MineScreenPos.x,
-                    Screen.height - TouchState.MineScreenPos.y);
+                    _h - TouchState.MineScreenPos.y);
                 float r = 34 * s;
                 const int segments = 40;
                 for (int i = 0; i < segments; i++)
                 {
-                    float a = (i / (float)segments) * Mathf.PI * 2f - Mathf.PI / 2f;
+                    float a = (i / (float)segments) * Mathf.PI * 2f -
+                              Mathf.PI / 2f;
                     var p = center + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
                     bool filled = i / (float)segments <= fraction;
                     Fill(new Rect(p.x - 4 * s, p.y - 4 * s, 8 * s, 8 * s),
-                         filled ? Color.white : new Color(1f, 1f, 1f, 0.3f));
+                         filled ? Color.white
+                                : new Color(1f, 1f, 1f, 0.3f));
                 }
             }
         }
-
-        public System.Func<float> MineProgressProvider;
     }
 }

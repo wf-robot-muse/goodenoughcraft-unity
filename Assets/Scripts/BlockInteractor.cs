@@ -13,6 +13,8 @@ namespace GoodEnoughCraft
     [DefaultExecutionOrder(10)] // after PlayerController look/move
     public sealed class BlockInteractor : MonoBehaviour
     {
+        private int _hotbarTapSeen;
+        private int _placeTapSeen;
         private const float BreakDelay = 0.25f;
         private const float PlaceRepeat = 0.22f;
 
@@ -280,8 +282,12 @@ namespace GoodEnoughCraft
             if (InputPoller.Pressed("hotbar_prev"))
                 SelectedSlot = (SelectedSlot + Blocks.Hotbar.Length - 1) %
                                Blocks.Hotbar.Length;
-            if (TouchState.HotbarTapped >= 0)
-                SetSelectedSlot(TouchState.HotbarTapped);
+            if (TouchState.HotbarTapCount != _hotbarTapSeen)
+            {
+                _hotbarTapSeen = TouchState.HotbarTapCount;
+                if (TouchState.HotbarTapped >= 0)
+                    SetSelectedSlot(TouchState.HotbarTapped);
+            }
 
             Transform eye = _player.Eye.transform;
             CurrentHit = VoxelRaycast.Cast(_world.GetBlock, eye.position,
@@ -406,8 +412,9 @@ namespace GoodEnoughCraft
             }
             if (padPlacePressed && hasTarget)
                 TryPlace(CurrentHit);
-            if (TouchState.PlaceTapped)
+            if (TouchState.PlaceTapCount != _placeTapSeen)
             {
+                _placeTapSeen = TouchState.PlaceTapCount;
                 RayHit tapHit = CastFromScreen(TouchState.PlaceScreenPos);
                 if (tapHit.Hit && tapHit.Normal != Vector3Int.zero)
                     TryPlace(tapHit);

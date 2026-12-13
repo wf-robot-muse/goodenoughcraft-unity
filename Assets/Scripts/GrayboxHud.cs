@@ -33,29 +33,62 @@ namespace GoodEnoughCraft
         }
 
         private static float BaseScale =>
-            Mathf.Clamp(Mathf.Min(Screen.height / 720f, Screen.width / 900f),
-                        0.6f, 2.2f);
+            TouchControls.ScaleFor(Screen.width, Screen.height);
 
-        private static float HotbarScale =>
-            BaseScale * (InputPoller.Settings != null
-                ? InputPoller.Settings.hotbarScale : 1f);
+        /// <summary>
+        /// Hotbar layout (fix round 2: "way too small, can't tell
+        /// my selection"). Slot size targets 56-76 px: one row of
+        /// 10 when width allows, two rows of 5 in portrait so slots
+        /// stay finger-sized instead of shrinking to ~31 px.
+        /// </summary>
+        public static bool HotbarTwoRows(int w, int h) => w < 700;
 
-        public static Rect HotbarSlotRect(int index)
+        public static float HotbarSlotSize(int w, int h)
         {
-            float scale = HotbarScale;
-            float slot = 52 * scale;
-            float totalW = slot * Blocks.Hotbar.Length;
-            float x0 = Screen.width / 2f - totalW / 2;
-            float y0 = Screen.height - slot - 14 * scale;
-            return new Rect(x0 + index * slot, y0, slot - 4 * scale,
-                            slot - 4 * scale);
+            float userScale = InputPoller.Settings != null
+                ? InputPoller.Settings.hotbarScale : 1f;
+            float fit = HotbarTwoRows(w, h) ? w / 5.6f : w / 11f;
+            return Mathf.Clamp(Mathf.Min(fit, 76f) * userScale, 40f, 92f);
+        }
+
+        /// <summary>Distance from screen bottom to hotbar top edge
+        /// (incl. name label), for touch-zone exclusion.</summary>
+        public static float HotbarTopFromBottom(int w, int h)
+        {
+            float slot = HotbarSlotSize(w, h);
+            int rows = HotbarTwoRows(w, h) ? 2 : 1;
+            return 12f + rows * (slot + 6f) + 34f;
+        }
+
+        public static Rect HotbarSlotRect(int index) =>
+            HotbarSlotRect(index, Screen.width, Screen.height);
+
+        public static Rect HotbarSlotRect(int index, int w, int h)
+        {
+            float slot = HotbarSlotSize(w, h);
+            int perRow = HotbarTwoRows(w, h) ? 5 : Blocks.Hotbar.Length;
+            int rows = HotbarTwoRows(w, h) ? 2 : 1;
+            int col = index % perRow;
+            int row = index / perRow; // 0 = bottom row
+            float totalW = perRow * slot + (perRow - 1) * 6f;
+            float x0 = w / 2f - totalW / 2f;
+            float bottomY = h - 12f - slot; // GUI top-left origin
+            float y = bottomY - row * (slot + 6f);
+            return new Rect(x0 + col * (slot + 6f), y, slot, slot);
         }
 
         /// <summary>Hotbar slot at a GUI-space point, or -1.</summary>
-        public static int HotbarSlotAt(Vector2 guiPos)
+        public static int HotbarSlotAt(Vector2 guiPos) =>
+            HotbarSlotAt(guiPos, Screen.width, Screen.height);
+
+        public static int HotbarSlotAt(Vector2 guiPos, int w, int h)
         {
             for (int i = 0; i < Blocks.Hotbar.Length; i++)
-                if (HotbarSlotRect(i).Contains(guiPos)) return i;
+            {
+                Rect r = HotbarSlotRect(i, w, h);
+                r.xMin -= 3f; r.xMax += 3f; r.yMin -= 3f; r.yMax += 3f;
+                if (r.Contains(guiPos)) return i;
+            }
             return -1;
         }
 
@@ -100,23 +133,36 @@ namespace GoodEnoughCraft
             }
 
             // Hotbar.
-            float hotbarText = HotbarScale * (settings != null
+            float hotbarText = (settings != null
                 ? settings.hotbarTextScale : 1f);
             var labelStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.RoundToInt(13 * hotbarText),
+                fontSize = Mathf.RoundToInt(15 * hotbarText),
                 fontStyle = FontStyle.Bold,
             };
             for (int i = 0; i < Blocks.Hotbar.Length; i++)
             {
                 Rect rect = HotbarSlotRect(i);
-                Fill(rect, new Color(0f, 0f, 0f, 0.55f));
-                Rect inner = new Rect(rect.x + 5 * scale, rect.y + 5 * scale,
-                    rect.width - 10 * scale, rect.height - 10 * scale);
+                bool selected = i == _interactor.SelectedSlot;
+                if (selected)
+                {
+                    // Raised, thick yellow frame: selection must be
+                    // identifiable at a glance on a phone.
+                    rect = new Rect(rect.x - 4f, rect.y - 8f,
+                                    rect.width + 8f, rect.height + 8f);
+                    Fill(rect, new Color(1f, 0.85f, 0.20f, 0.95f));
+                    Rect innerBg = new Rect(rect.x + 5f, rect.y + 5f,
+                        rect.width - 10f, rect.height - 10f);
+                    Fill(innerBg, new Color(0.12f, 0.14f, 0.18f, 0.92f));
+                }
+                else
+                    Fill(rect, new Color(0f, 0f, 0f, 0.55f));
+                float pad = selected ? 10f : 6f;
+                Rect inner = new Rect(rect.x + pad, rect.y + pad,
+                    rect.width - 2 * pad, rect.height - 2 * pad);
                 if (_atlas != null)
                 {
-                    // Draw the block's side tile from the atlas.
                     Vector2Int tile = Blocks.Tile(Blocks.Hotbar[i], 0);
                     var texCoords = new Rect(
                         tile.x / (float)Blocks.AtlasCols,
@@ -126,29 +172,23 @@ namespace GoodEnoughCraft
                 }
                 else
                     Fill(inner, Blocks.HudColor(Blocks.Hotbar[i]));
-                if (i == _interactor.SelectedSlot)
+                if (!TouchState.Active)
                 {
-                    float b = 3 * scale;
-                    Fill(new Rect(rect.x - b, rect.y - b, rect.width + 2 * b, b), Color.white);
-                    Fill(new Rect(rect.x - b, rect.y + rect.height, rect.width + 2 * b, b), Color.white);
-                    Fill(new Rect(rect.x - b, rect.y - b, b, rect.height + 2 * b), Color.white);
-                    Fill(new Rect(rect.x + rect.width, rect.y - b, b, rect.height + 2 * b), Color.white);
+                    labelStyle.normal.textColor = Color.white;
+                    GUI.Label(new Rect(rect.x, rect.y + 1f, rect.width, 18f),
+                              ((i + 1) % 10).ToString(), labelStyle);
                 }
-                labelStyle.normal.textColor = Color.white;
-                GUI.Label(new Rect(rect.x, rect.y + 1 * scale, rect.width, 16 * scale),
-                          ((i + 1) % 10).ToString(), labelStyle);
             }
-            labelStyle.fontSize = Mathf.RoundToInt(16 * hotbarText);
-            Rect first = HotbarSlotRect(0);
-            var nameRect = new Rect(cx - 150 * scale, first.y - 26 * scale,
-                                    300 * scale, 22 * scale);
-            labelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
-            GUI.Label(new Rect(nameRect.x + 1.5f, nameRect.y + 1.5f,
-                               nameRect.width, nameRect.height),
-                      Blocks.Name(_interactor.SelectedBlock), labelStyle);
-            labelStyle.normal.textColor = Color.white;
-            GUI.Label(nameRect, Blocks.Name(_interactor.SelectedBlock),
-                      labelStyle);
+            // Selected block name on a dark pill above the bar.
+            labelStyle.fontSize = Mathf.RoundToInt(20 * hotbarText);
+            string selName = Blocks.Name(_interactor.SelectedBlock);
+            float nameW = Mathf.Max(180f, selName.Length * 13f * hotbarText);
+            float nameY = Screen.height -
+                HotbarTopFromBottom(Screen.width, Screen.height) + 2f;
+            var nameRect = new Rect(cx - nameW / 2f, nameY, nameW, 30f);
+            Fill(nameRect, new Color(0f, 0f, 0f, 0.62f));
+            labelStyle.normal.textColor = new Color(1f, 0.90f, 0.45f);
+            GUI.Label(nameRect, selName, labelStyle);
 
             // Help strip (desktop/gamepad only; touch has buttons).
             if (!TouchState.Active)
@@ -159,14 +199,14 @@ namespace GoodEnoughCraft
                     fontStyle = FontStyle.Bold,
                 };
                 helpStyle.normal.textColor = Color.white;
-                float helpW = Mathf.Min(700 * scale, Screen.width - 12 * scale);
+                float helpW = Mathf.Min(700 * scale, Screen.width - 12f);
                 Fill(new Rect(6 * scale, 6 * scale, helpW, 76 * scale),
                      new Color(0f, 0f, 0f, 0.45f));
                 string mode = _player.Flying ? "FLY" : "WALK";
-                GUI.Label(new Rect(12 * scale, 10 * scale, 640 * scale, 24 * scale),
+                GUI.Label(new Rect(12 * scale, 10 * scale, helpW - 12 * scale, 24 * scale),
                           $"GoodEnoughCraft   [{mode}]", helpStyle);
                 helpStyle.fontSize = Mathf.RoundToInt(12 * menuScale);
-                GUI.Label(new Rect(12 * scale, 34 * scale, 760 * scale, 44 * scale),
+                GUI.Label(new Rect(12 * scale, 34 * scale, helpW - 12 * scale, 44 * scale),
                           "WASD move · mouse look · Space jump · Shift sprint · F fly · L flashlight\n" +
                           "Hold LMB mine · RMB place · 1-0 / wheel select · Esc pause",
                           helpStyle);

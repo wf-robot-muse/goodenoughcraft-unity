@@ -43,6 +43,8 @@ namespace GoodEnoughCraft
         private float _jumpBufferUntil;
         private float _coyoteUntil;
         private Vector3 _spawn;
+        private int _flyPressSeen;
+        private int _lampPressSeen;
 
         public void Init(VoxelWorld world, Vector3 spawn)
         {
@@ -149,7 +151,7 @@ namespace GoodEnoughCraft
         {
             if (!ControlEnabled) return;
             Mouse mouse = Mouse.current;
-            bool touchActive = TouchState.Active;
+            bool touchActive = TouchState.TouchDefaultForAutoJump;
 
             if (mouse != null && !mouse.leftButton.isPressed)
                 SuppressMineUntilRelease = false;
@@ -176,10 +178,20 @@ namespace GoodEnoughCraft
 
             GameSettings settings = InputPoller.Settings;
 
-            if (InputPoller.Pressed("fly_toggle") || TouchState.FlyPressed)
-                SetFlying(!Flying);
-            if (InputPoller.Pressed("flashlight") || TouchState.LampPressed)
-                SetFlashlight(!FlashlightOn);
+            bool flyPressed = InputPoller.Pressed("fly_toggle");
+            if (TouchState.FlyPressCount != _flyPressSeen)
+            {
+                _flyPressSeen = TouchState.FlyPressCount;
+                flyPressed = true;
+            }
+            if (flyPressed) SetFlying(!Flying);
+            bool lampPressed = InputPoller.Pressed("flashlight");
+            if (TouchState.LampPressCount != _lampPressSeen)
+            {
+                _lampPressSeen = TouchState.LampPressCount;
+                lampPressed = true;
+            }
+            if (lampPressed) SetFlashlight(!FlashlightOn);
             Keyboard keyboard = Keyboard.current;
             if (keyboard != null && keyboard.rKey.wasPressedThisFrame)
                 Respawn();
@@ -201,6 +213,7 @@ namespace GoodEnoughCraft
                 _yaw += TouchState.LookDelta.x * touchSens;
                 _pitch = Mathf.Clamp(
                     _pitch - TouchState.LookDelta.y * touchSens, -89f, 89f);
+                TouchState.LookDelta = Vector2.zero; // consumed
             }
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
@@ -354,33 +367,44 @@ namespace GoodEnoughCraft
     public static class TouchState
     {
         public static bool Active;          // touch layer visible/used
+        /// <summary>Any real touch seen this session. Survives layer
+        /// disable/pause/session reset: Settings must show the same
+        /// auto-jump default the player will actually use, and the
+        /// layer is inactive while Settings is open (Loop 3 re-test:
+        /// auto-jump acted on but the toggle showed off).</summary>
+        public static bool SeenEver;
+        /// <summary>Single predicate for the auto-jump touch default,
+        /// used by BOTH the player and the Settings toggle/summary so
+        /// display and behavior can never disagree.</summary>
+        public static bool TouchDefaultForAutoJump =>
+            Active || SeenEver || Application.isMobilePlatform;
         public static Vector2 MoveAxes;     // joystick, y forward
         public static bool Sprint;          // joystick pushed to rim
-        public static Vector2 LookDelta;    // pixels this frame
+        public static Vector2 LookDelta;    // pixels, consumed by player
         public static bool JumpHeld;
         public static bool DownHeld;
-        public static bool FlyPressed;      // one-frame
-        public static bool LampPressed;     // one-frame
-        public static bool PausePressed;    // one-frame
+        // Latched press events (counters, consumed by readers).
+        // One-frame bools cleared by the producer raced with reader
+        // Update order and could be cleared before ever being read
+        // (FLY/LAMP/pause/hotbar presses lost). Counters cannot be
+        // lost: readers compare against the last count they saw.
+        public static int FlyPressCount;
+        public static int LampPressCount;
+        public static int PausePressCount;
+        public static int PlaceTapCount;
+        public static int HotbarTapCount;
         public static bool Mining;          // hold-to-mine in progress
         public static Vector2 MineScreenPos;
-        public static bool PlaceTapped;     // one-frame, at PlaceScreenPos
         public static Vector2 PlaceScreenPos;
-        public static int HotbarTapped = -1; // one-frame slot index
-
-        public static void ClearFrame()
-        {
-            LookDelta = Vector2.zero;
-            FlyPressed = LampPressed = PausePressed = PlaceTapped = false;
-            HotbarTapped = -1;
-        }
+        public static int HotbarTapped = -1; // slot of latest tap
 
         public static void Reset()
         {
             Active = false;
             MoveAxes = Vector2.zero;
             Sprint = JumpHeld = DownHeld = Mining = false;
-            ClearFrame();
+            LookDelta = Vector2.zero;
+            // SeenEver and press counters intentionally survive.
         }
     }
 }

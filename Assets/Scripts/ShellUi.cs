@@ -27,6 +27,8 @@ namespace GoodEnoughCraft
 
         private GameApp _app;
         private Canvas _canvas;
+        private CanvasScaler _scaler;
+        private Vector2Int _lastScreenSize;
         private Font _font;
         private readonly Dictionary<Screen, GameObject> _screens =
             new Dictionary<Screen, GameObject>();
@@ -67,10 +69,13 @@ namespace GoodEnoughCraft
             _canvas = canvasGo.AddComponent<Canvas>();
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             _canvas.sortingOrder = 10;
-            var scaler = canvasGo.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280, 720);
-            scaler.matchWidthOrHeight = 0.5f;
+            _scaler = canvasGo.AddComponent<CanvasScaler>();
+            // Fix round 2: ScaleWithScreenSize 1280x720 shrank menu
+            // buttons to ~31 px on a phone (Wade: buttons not
+            // working well). Constant pixel size with a floor keeps
+            // targets >= ~45 px on phones, ~current size on desktop.
+            _scaler.uiScaleMode = CanvasScaler.ScaleMode.ConstantPixelSize;
+            ApplyCanvasScale();
             canvasGo.AddComponent<GraphicRaycaster>();
 
             var eventGo = new GameObject("EventSystem");
@@ -91,6 +96,19 @@ namespace GoodEnoughCraft
             BuildDialog(canvasGo.transform);
             BuildToast(canvasGo.transform);
             BuildOsk(canvasGo.transform);
+        }
+
+        public static float CanvasScaleFor(int w, int h) =>
+            Mathf.Clamp(Mathf.Min(w / 1280f, h / 720f) * 1.35f,
+                        0.75f, 1.6f);
+
+        private void ApplyCanvasScale()
+        {
+            if (_scaler == null) return;
+            _lastScreenSize = new Vector2Int(
+                UnityEngine.Screen.width, UnityEngine.Screen.height);
+            _scaler.scaleFactor = CanvasScaleFor(
+                UnityEngine.Screen.width, UnityEngine.Screen.height);
         }
 
         // ---------------------------------------------------------- factory
@@ -146,9 +164,10 @@ namespace GoodEnoughCraft
         }
 
         private Button MakeButton(Transform parent, string text, Action onClick,
-                                  int fontSize = 20, float height = 52,
+                                  int fontSize = 20, float height = 60,
                                   bool accent = false)
         {
+            height = Mathf.Max(height, 60f); // phone touch floor
             var go = new GameObject("Button");
             go.transform.SetParent(parent, false);
             var rect = go.AddComponent<RectTransform>();
@@ -225,7 +244,7 @@ namespace GoodEnoughCraft
             layout.childForceExpandHeight = false;
             layout.childAlignment = TextAnchor.MiddleLeft;
             var element = go.AddComponent<LayoutElement>();
-            element.minHeight = 52;
+            element.minHeight = 60;
             element.flexibleWidth = 1;
             return go;
         }
@@ -318,13 +337,13 @@ namespace GoodEnoughCraft
             var go = new GameObject("Input");
             go.transform.SetParent(parent, false);
             var rect = go.AddComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(420, 52);
+            rect.sizeDelta = new Vector2(420, 60);
             var image = go.AddComponent<Image>();
             image.color = Srgb(0.20f, 0.23f, 0.28f);
             var field = go.AddComponent<InputField>();
             field.characterLimit = maxLength;
             var layout = go.AddComponent<LayoutElement>();
-            layout.minHeight = 52;
+            layout.minHeight = 60;
             layout.minWidth = 0;
             layout.preferredWidth = 240;
             layout.flexibleWidth = 1;
@@ -365,7 +384,7 @@ namespace GoodEnoughCraft
             var go = new GameObject("Toggle");
             go.transform.SetParent(row.transform, false);
             var rect = go.AddComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(56, 52);
+            rect.sizeDelta = new Vector2(72, 60);
             var bg = go.AddComponent<Image>();
             bg.color = Srgb(0.38f, 0.42f, 0.50f); // visible unchecked
             var toggle = go.AddComponent<Toggle>();
@@ -380,10 +399,10 @@ namespace GoodEnoughCraft
             check.color = Srgb(0.45f, 0.85f, 0.40f); // high contrast
             toggle.graphic = check;
             var layout = go.AddComponent<LayoutElement>();
-            layout.minWidth = 56;
-            layout.preferredWidth = 56;
-            layout.minHeight = 44;
-            layout.preferredHeight = 44;
+            layout.minWidth = 72;
+            layout.preferredWidth = 72;
+            layout.minHeight = 56;
+            layout.preferredHeight = 56;
             layout.flexibleWidth = 0;
             layout.flexibleHeight = 0;
             ColorBlock toggleColors = toggle.colors;
@@ -391,9 +410,18 @@ namespace GoodEnoughCraft
             toggleColors.highlightedColor = new Color(1.25f, 1.25f, 1.25f);
             toggleColors.selectedColor = new Color(1.25f, 1.25f, 1.25f);
             toggle.colors = toggleColors;
+            // ON/OFF text inside the toggle: state must be readable
+            // without guessing what a filled box means.
+            Text state = Label(go.transform, value ? "ON" : "OFF", 16,
+                               TextAnchor.MiddleCenter, TextColor,
+                               bold: true);
+            Stretch(state.rectTransform);
             toggle.isOn = value;
-            if (onChanged != null)
-                toggle.onValueChanged.AddListener(v => onChanged(v));
+            toggle.onValueChanged.AddListener(v =>
+            {
+                state.text = v ? "ON" : "OFF";
+                if (onChanged != null) onChanged(v);
+            });
             return toggle;
         }
 
@@ -638,7 +666,7 @@ namespace GoodEnoughCraft
                     {
                         _app.SelectProfile(captured.id);
                         Show(Screen.Home);
-                    }, 18, 48, accent: selected);
+                    }, 18, 56, accent: selected);
             }
 
             ProfileInfo current = _app.SelectedProfile;
@@ -696,16 +724,16 @@ namespace GoodEnoughCraft
                 {
                     _app.SelectProfile(captured.id);
                     Show(Screen.Manage);
-                }, 18, 48);
+                }, 18, 56);
                 MakeButton(row.transform, "Rename", () =>
                     ShowPrompt("Rename profile", captured.name, name =>
                     {
                         _app.Store.RenameProfile(captured.id, name);
                         _app.AfterDataChange();
                         Show(Screen.Manage);
-                    }), 18, 48);
+                    }), 18, 56);
                 MakeButton(row.transform, "Export", () =>
-                    _app.ExportProfile(captured), 18, 48);
+                    _app.ExportProfile(captured), 18, 56);
                 MakeButton(row.transform, "Delete", () =>
                     ShowConfirm(
                         $"Delete profile '{captured.name}' and all its worlds?",
@@ -714,7 +742,7 @@ namespace GoodEnoughCraft
                             _app.Store.DeleteProfile(captured.id);
                             _app.AfterDataChange();
                             Show(Screen.Manage);
-                        }), 18, 48);
+                        }), 18, 56);
             }
             GameObject newProfileRow = Row(col);
             InputField newProfileName = MakeInput(newProfileRow.transform,
@@ -755,7 +783,7 @@ namespace GoodEnoughCraft
                                                       capturedSlot);
                                 _app.AfterDataChange();
                                 Show(Screen.Manage);
-                            }), 18, 48);
+                            }), 18, 56);
                     }
                     GameObject slotCreate = Row(col);
                     InputField slotNameInput = MakeInput(slotCreate.transform,
@@ -775,7 +803,7 @@ namespace GoodEnoughCraft
                                 _app.Store.DeleteWorld(current.id, captured.id);
                                 _app.AfterDataChange();
                                 Show(Screen.Manage);
-                            }), 18, 48);
+                            }), 18, 56);
                 }
                 Label(col, "New world", 20, TextAnchor.MiddleLeft, TextColor, true);
                 InputField worldName = MakeInput(col, "World name");
@@ -818,7 +846,7 @@ namespace GoodEnoughCraft
                 case "interface":
                     return $"Text {Pct(s.menuTextScale)} · Hotbar {Pct(s.hotbarScale)} · Target: {s.targetMarking}";
                 case "controls":
-                    return $"Left-handed: {OnOff(s.leftHanded)} · Auto-jump: {OnOff(s.AutoJumpEffective(TouchState.Active))} · Sensitivity {s.mouseSensitivity:0.00}";
+                    return $"Left-handed: {OnOff(s.leftHanded)} · Auto-jump: {OnOff(s.AutoJumpEffective(TouchState.TouchDefaultForAutoJump))} · Sensitivity {s.mouseSensitivity:0.00}";
                 case "audio":
                     return $"Music: {s.musicStyle} · Music {Pct(s.musicVolume)} · Effects {Pct(s.sfxVolume)}";
                 case "gameplay":
@@ -895,7 +923,7 @@ namespace GoodEnoughCraft
                                 s.targetMarking = captured;
                                 _app.SaveSettings();
                                 Show(Screen.Settings);
-                            }, 18, 48, accent: s.targetMarking == mode);
+                            }, 18, 56, accent: s.targetMarking == mode);
                     }
                     break;
 
@@ -903,7 +931,7 @@ namespace GoodEnoughCraft
                     MakeToggle(page, "Left-handed touch controls", s.leftHanded,
                         v => { s.leftHanded = v; _app.SaveSettings(); });
                     MakeToggle(page, "Auto-jump (step up one block)",
-                        s.AutoJumpEffective(TouchState.Active), v =>
+                        s.AutoJumpEffective(TouchState.TouchDefaultForAutoJump), v =>
                         {
                             s.autoJumpSet = true;
                             s.autoJump = v;
@@ -929,7 +957,7 @@ namespace GoodEnoughCraft
                                 _rebindAction = captured;
                                 _rebindReadyAt = Time.time + 0.35f;
                                 ShowRebindDialog(label);
-                            }, 16, 48);
+                            }, 16, 56);
                     }
                     MakeButton(page, "Reset all bindings to defaults", () =>
                         ShowConfirm("Reset all bindings?", () =>
@@ -963,7 +991,7 @@ namespace GoodEnoughCraft
                                 s.musicStyle = captured;
                                 _app.SaveSettings();
                                 Show(Screen.Settings);
-                            }, 16, 48, accent: s.musicStyle == style);
+                            }, 16, 56, accent: s.musicStyle == style);
                     }
                     Label(page, "My Music files (mp3/ogg/wav paths)", 20,
                           TextAnchor.MiddleLeft, TextColor, true);
@@ -1199,20 +1227,20 @@ namespace GoodEnoughCraft
                         if (_oskTarget != null &&
                             _oskTarget.text.Length < _oskTarget.characterLimit)
                             _oskTarget.text += captured;
-                    }, 20, 48);
+                    }, 20, 56);
                 }
             }
             GameObject bottom = Row(column.transform, 4);
             MakeButton(bottom.transform, "Space", () =>
             {
                 if (_oskTarget != null) _oskTarget.text += " ";
-            }, 18, 48);
+            }, 18, 56);
             MakeButton(bottom.transform, "Backspace", () =>
             {
                 if (_oskTarget != null && _oskTarget.text.Length > 0)
                     _oskTarget.text =
                         _oskTarget.text.Substring(0, _oskTarget.text.Length - 1);
-            }, 18, 48);
+            }, 18, 56);
             MakeButton(bottom.transform, "Done", () =>
             {
                 _oskRoot.SetActive(false);
@@ -1222,7 +1250,7 @@ namespace GoodEnoughCraft
                 if (target != null && EventSystem.current != null)
                     EventSystem.current.SetSelectedGameObject(
                         target.gameObject);
-            }, 18, 48, accent: true);
+            }, 18, 56, accent: true);
             FocusFirst(_oskRoot);
         }
 
@@ -1300,6 +1328,13 @@ namespace GoodEnoughCraft
 
         private void Update()
         {
+            if (UnityEngine.Screen.width != _lastScreenSize.x ||
+                UnityEngine.Screen.height != _lastScreenSize.y)
+            {
+                ApplyCanvasScale();
+                if (Current != Screen.None && !DialogOpen)
+                    Show(Current);
+            }
             // Real mouse/keyboard use in menus marks the device, so
             // click-to-lock and prompts unstuck after pad/touch use.
             Mouse mouse = Mouse.current;

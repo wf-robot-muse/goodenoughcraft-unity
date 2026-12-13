@@ -20,7 +20,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 |---|---|---|---|
 | 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
 | 2 Graybox Feel | signed off | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy succeeded (run 49080285189, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49080285189); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 2 graybox (click-to-play HUD, hotbar, voxel terrain), not the foundation placeholder | Wade, 2026-12-13: "Loop 2 signed off — start Loop 3" |
-| 3 Content + Game Shell | awaiting signoff (gate FAILED 2026-12-13; fix round built, screenshot-verified, re-test pending) | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play | |
+| 3 Content + Game Shell | awaiting signoff (gate FAILED 2026-12-13; fix round 1 re-test partial; fix round 2 built, re-test pending) | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play | |
 | 4 Visuals | not started | | |
 | 5 Juice + Audio | not started | | |
 | 6 Broken-Check + Handoff | not started | | |
@@ -91,6 +91,31 @@ Fix round 2 list (recorded 2026-12-13; build on Wade's confirmation):
 7. Hotbar (block bar) during gameplay way too small; current selection not identifiable — enlarge, clear selection highlight, screenshot-verified at phone/tablet/desktop sizes.
 8. Render: better, not where Wade wants it — Loop 4 criterion stands (noticeably better than Godot); no change to Loop 4 timing.
 Resolved at re-test: 1 formatting better, 2 settings better, 3 save works, 6 green bar gone, 9 digging/placing better.
+
+Fix round 2 built 2026-12-13 (Wade confirmed; awaiting re-test; Loop 4 NOT started).
+Root causes (Wade tests from iOS touch):
+- Touch targets shrank on phones: touch scale floor 0.6 made FLY/LAMP ~36px,
+  JUMP ~58px, hotbar slots ~31px; menu canvas scaler (1280x720 reference)
+  shrank menu buttons to ~31px. Buttons read as dead because fingers missed.
+- Held state (JUMP/DOWN) only registered on Moved/Stationary phases, not
+  from Began; one-frame press flags (FLY/LAMP/pause/hotbar/place) were
+  cleared by the producer and raced reader Update order.
+- Auto-jump toggle read TouchState.Active, which is false while Settings
+  is open, so it showed OFF while touch play used the ON default.
+Fixes: latched press counters consumed by readers; held state tracked by
+touch id Began->Ended; phone-sized targets (JUMP 86px, FLY/LAMP 65px at
+844x390, expanded hit rects, pressed highlight, FLY ON/OFF indicator,
+JUMP reads UP while flying); menu canvas scale floor (buttons >=45px on
+phone, audited every button down/up through EventSystem); hotbar slots
+76px landscape / 70px portrait two-row, raised yellow selection frame,
+block-name pill; single TouchDefaultForAutoJump predicate shared by
+player + Settings toggle/summary, toggles show ON/OFF text.
+Evidence: EditMode 38/38 (6 new touch tests); harness interaction proof
+at 844x390, 390x844, 1280x720: FLY toggles on/off/on, UP held raises
+elevation, DOWN held lowers it, multi-touch joystick+JUMP, hotbar tap
+selects, LAMP toggles; menu button audit all screens (min height 45px
+phone); screenshots inspected (touch HUD, hotbar, settings, home).
+Headless frame times are software rendering, not device performance.
 
 ## Open questions
 

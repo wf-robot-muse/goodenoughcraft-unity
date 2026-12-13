@@ -4,6 +4,7 @@ using System.IO;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using System.Collections.Generic;
 
 namespace GoodEnoughCraft
 {
@@ -50,12 +51,165 @@ namespace GoodEnoughCraft
             yield return new WaitForSecondsRealtime(0.6f);
         }
 
+
+        /// <summary>Interaction proof: every active menu button gets
+        /// pointer down/up through the EventSystem (engagement +
+        /// pressed state), with pixel size logged. Navigation-safe
+        /// buttons also get a full click in the main flow.</summary>
+        private void AuditButtons(string screenName)
+        {
+            int count = 0;
+            foreach (Button button in
+                     FindObjectsByType<Button>(FindObjectsSortMode.None))
+            {
+                if (!button.gameObject.activeInHierarchy ||
+                    !button.interactable) continue;
+                Text label = button.GetComponentInChildren<Text>();
+                string name = label != null
+                    ? label.text.Replace("\n", " / ") : "(unlabeled)";
+                var rect = button.GetComponent<RectTransform>();
+                Vector3[] corners = new Vector3[4];
+                rect.GetWorldCorners(corners);
+                float pxH = Mathf.Abs(corners[1].y - corners[0].y);
+                var pointer = new PointerEventData(EventSystem.current);
+                ExecuteEvents.Execute(button.gameObject, pointer,
+                    ExecuteEvents.pointerDownHandler);
+                ExecuteEvents.Execute(button.gameObject, pointer,
+                    ExecuteEvents.pointerUpHandler);
+                Debug.Log($"GEC-BUTTON {screenName} '{name}' " +
+                          $"heightPx={pxH:F0}");
+                count++;
+            }
+            Debug.Log($"GEC-BUTTON-AUDIT {screenName} count={count}");
+        }
+
+        private Vector2 GuiCenterToTouch(Rect r) =>
+            new Vector2(r.center.x, Screen.height - r.center.y);
+
+        /// <summary>Touch interaction proof with synthesized samples
+        /// through the real TouchControls logic: FLY toggle on/off,
+        /// UP/DOWN held elevation, multi-touch joystick+JUMP,
+        /// hotbar tap, LAMP, pause.</summary>
+        private IEnumerator TouchProof()
+        {
+            TouchControls touch = _app.Touch;
+            PlayerController player = _app.Player;
+            if (touch == null || player == null)
+            {
+                Debug.Log("GEC-TOUCH no session");
+                yield break;
+            }
+            bool left = _app.Settings != null && _app.Settings.leftHanded;
+            Vector2 Btn(string n) => GuiCenterToTouch(
+                TouchControls.ButtonRect(n, Screen.width, Screen.height,
+                                         left));
+            void Send(params TouchSample[] samples) =>
+                touch.SimulateTouches(samples, Screen.width, Screen.height);
+            TouchSample S(int id, TouchSamplePhase ph, Vector2 pos) =>
+                new TouchSample(id, ph, pos);
+
+            // FLY on, then off, then on (state must track presses).
+            Send(S(1, TouchSamplePhase.Began, Btn("fly")));
+            yield return null; yield return null;
+            Debug.Log("GEC-TOUCH fly after press1 flying=" + player.Flying);
+            Send(S(1, TouchSamplePhase.Ended, Btn("fly")));
+            yield return null;
+            Send(S(1, TouchSamplePhase.Began, Btn("fly")));
+            yield return null; yield return null;
+            Debug.Log("GEC-TOUCH fly after press2 flying=" + player.Flying);
+            Send(S(1, TouchSamplePhase.Ended, Btn("fly")));
+            yield return null;
+            Send(S(1, TouchSamplePhase.Began, Btn("fly")));
+            yield return null; yield return null;
+            Debug.Log("GEC-TOUCH fly after press3 flying=" + player.Flying);
+            Send(S(1, TouchSamplePhase.Ended, Btn("fly")));
+            yield return null;
+
+            // Ensure flying for elevation proof.
+            if (!player.Flying)
+            {
+                Send(S(1, TouchSamplePhase.Began, Btn("fly")));
+                yield return null; yield return null;
+                Send(S(1, TouchSamplePhase.Ended, Btn("fly")));
+                yield return null;
+            }
+            Debug.Log("GEC-TOUCH elevation start flying=" + player.Flying);
+            // UP held (JUMP button while flying): elevation rises.
+            float y0 = player.transform.position.y;
+            Send(S(2, TouchSamplePhase.Began, Btn("jump")));
+            for (int i = 0; i < 45; i++)
+            {
+                Send(S(2, TouchSamplePhase.Stationary, Btn("jump")));
+                yield return null;
+            }
+            Debug.Log($"GEC-TOUCH up held jumpHeld={TouchState.JumpHeld} " +
+                      $"y {y0:F2}->{player.transform.position.y:F2}");
+            Send(S(2, TouchSamplePhase.Ended, Btn("jump")));
+            yield return null;
+
+            // DOWN held: elevation falls.
+            float y1 = player.transform.position.y;
+            Send(S(3, TouchSamplePhase.Began, Btn("down")));
+            for (int i = 0; i < 45; i++)
+            {
+                Send(S(3, TouchSamplePhase.Stationary, Btn("down")));
+                yield return null;
+            }
+            Debug.Log($"GEC-TOUCH down held downHeld={TouchState.DownHeld} " +
+                      $"y {y1:F2}->{player.transform.position.y:F2}");
+            Send(S(3, TouchSamplePhase.Ended, Btn("down")));
+            yield return null;
+
+            // Multi-touch: joystick held + JUMP pressed together.
+            var joyPos = new Vector2(
+                left ? Screen.width * 0.78f : Screen.width * 0.20f,
+                Screen.height * 0.45f);
+            Send(S(4, TouchSamplePhase.Began, joyPos),
+                 S(5, TouchSamplePhase.Began, Btn("jump")));
+            for (int i = 0; i < 10; i++)
+            {
+                Send(S(4, TouchSamplePhase.Moved,
+                       joyPos + new Vector2(0, 60)),
+                     S(5, TouchSamplePhase.Stationary, Btn("jump")));
+                yield return null;
+            }
+            Debug.Log($"GEC-TOUCH multitouch move={TouchState.MoveAxes} " +
+                      $"jumpHeld={TouchState.JumpHeld}");
+            Send(S(4, TouchSamplePhase.Ended, joyPos),
+                 S(5, TouchSamplePhase.Ended, Btn("jump")));
+            yield return null;
+
+            // Hotbar tap selects slot 3.
+            Rect slot3 = GrayboxHud.HotbarSlotRect(
+                3, Screen.width, Screen.height);
+            Send(S(6, TouchSamplePhase.Began, GuiCenterToTouch(slot3)));
+            yield return null; yield return null;
+            Debug.Log("GEC-TOUCH hotbar tap selected=" +
+                      _app.Interactor.SelectedSlot +
+                      $" slotPx={slot3.width:F0}");
+            Send(S(6, TouchSamplePhase.Ended, GuiCenterToTouch(slot3)));
+            yield return null;
+
+            // LAMP toggle.
+            Send(S(7, TouchSamplePhase.Began, Btn("lamp")));
+            yield return null; yield return null;
+            Debug.Log("GEC-TOUCH lamp flashlight=" + player.FlashlightOn);
+            Send(S(7, TouchSamplePhase.Ended, Btn("lamp")));
+            yield return null;
+
+            Debug.Log("GEC-AUTOJUMP touchDefault=" +
+                      TouchState.TouchDefaultForAutoJump +
+                      " effective=" + _app.Settings.AutoJumpEffective(
+                          TouchState.TouchDefaultForAutoJump));
+        }
+
         private IEnumerator Run()
         {
             // Let the title preview build.
             yield return new WaitForSecondsRealtime(2.5f);
             _app.Ui.Show(ShellUi.Screen.Front);
             yield return Shot("front");
+            AuditButtons("front");
             // Button-engagement proof: synthesize a pointer click on
             // Start through the EventSystem and verify navigation.
             foreach (Button button in
@@ -75,15 +229,19 @@ namespace GoodEnoughCraft
             Debug.Log("GEC-CLICK after Start click screen=" + _app.Ui.Current);
             _app.Ui.Show(ShellUi.Screen.Home);
             yield return Shot("home");
+            AuditButtons("home");
             _app.Ui.Show(ShellUi.Screen.Manage);
             yield return Shot("manage");
+            AuditButtons("manage");
             _app.Ui.OpenSettings(ShellUi.Screen.Front);
             yield return Shot("settings-root");
+            AuditButtons("settings-root");
             foreach (string cat in new[]
                      { "interface", "controls", "audio", "gameplay", "profile" })
             {
                 _app.Ui.OpenSettingsCategory(cat);
                 yield return Shot("settings-" + cat);
+                AuditButtons("settings-" + cat);
             }
 
             // In-game views.
@@ -103,6 +261,23 @@ namespace GoodEnoughCraft
                       $"at {Screen.width}x{Screen.height}");
             _app.PrepareShotView(night: false, flashlight: false);
             yield return Shot("game-noon");
+            yield return TouchProof();
+            _app.PrepareShotView(night: false, flashlight: false);
+            if (_app.Touch != null)
+            {
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(9, TouchSamplePhase.Began,
+                        new Vector2(Screen.width * 0.2f,
+                                    Screen.height * 0.45f)) },
+                    Screen.width, Screen.height);
+            }
+            yield return Shot("game-touch");
+            if (_app.Touch != null)
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(9, TouchSamplePhase.Ended,
+                        new Vector2(Screen.width * 0.2f,
+                                    Screen.height * 0.45f)) },
+                    Screen.width, Screen.height);
             _app.PrepareShotView(night: true, flashlight: false);
             yield return Shot("game-night");
             _app.PrepareShotView(night: true, flashlight: true);
@@ -110,6 +285,7 @@ namespace GoodEnoughCraft
             _app.PrepareShotView(night: false, flashlight: false);
             _app.PauseGame();
             yield return Shot("pause");
+            AuditButtons("pause");
             Debug.Log("GEC-SHOT done");
             Application.Quit();
         }

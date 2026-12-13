@@ -19,7 +19,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 | Loop | State | Gate evidence | Signoff |
 |---|---|---|---|
 | 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
-| 2 Graybox Feel | in progress | Wade: "Start Loop 2 graybox" 2026-12-12 | |
+| 2 Graybox Feel | awaiting signoff | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy pending dispatch, live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ | |
 | 3 Content + Game Shell | not started | | |
 | 4 Visuals | not started | | |
 | 5 Juice + Audio | not started | | |
@@ -29,8 +29,8 @@ States: not started · in progress · awaiting signoff · signed off · skipped 
 
 ## Human-path items (Wade's call, never bot-certified)
 
-- Control feel: Loop 2 graybox in progress — needs Wade's hands at gate
-- Readability: not yet testable
+- Control feel: Loop 2 graybox awaiting signoff — needs Wade's hands
+- Readability (graybox): needs Wade's eyes at gate
 - Felt difficulty/pacing: n/a creative sandbox; mining times are parity values
 - Fun: not yet testable
 

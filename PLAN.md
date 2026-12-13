@@ -96,6 +96,7 @@ Root causes found by before/after screenshots at 1920x1080, 1280x720,
 - 2026-12-12 — Loop 1 Vision: Wade approved as written ("Approve the vision as written — create the repo").
 - 2026-12-13 — Loop 2 Graybox Feel: Wade signed off ("Loop 2 signed off — start Loop 3").
 - 2026-12-13 — Loop 3 gate FAILED (see change list); fix round ordered, Loop 4 not started. Auto-jump default kept per Wade.
+- 2026-12-13 — Render upgrade (cascaded soft shadows, gradient sky + sun disc, ACES tonemapping/grading, SSAO, water tint/glint) stays in Loop 4, NOT pulled forward into the Loop 3 fix round (Wade: "Leave in loop 4"). Loop 4 gate criterion: noticeably better render than the Godot app, side-by-side baseline; lighting naturalness checked at every gate.
 
 ## Known issues / deferred
 

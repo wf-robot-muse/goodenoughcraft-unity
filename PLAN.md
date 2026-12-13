@@ -19,7 +19,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 | Loop | State | Gate evidence | Signoff |
 |---|---|---|---|
 | 1 Vision | signed off | Vision draft presented 2026-12-12; repo created, CI #1 all green (test/Linux/Windows/WebGL/Android, run 49061295980), WebGL live at https://wf-robot-muse.github.io/goodenoughcraft-unity/ (Pages run 49065792641) | Wade, 2026-12-12: "Approve the vision as written — create the repo" |
-| 2 Graybox Feel | awaiting signoff | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy pending dispatch, live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ | |
+| 2 Graybox Feel | awaiting signoff | Graybox built (350b731 + review fixes a471ab9); EditMode 10/10 local; Unity CI #3 all green (run 49075421976: test/Linux/Windows/WebGL/Android); WebGL Pages deploy succeeded (run 49080285189, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49080285189); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 2 graybox (click-to-play HUD, hotbar, voxel terrain), not the foundation placeholder | |
 | 3 Content + Game Shell | not started | | |
 | 4 Visuals | not started | | |
 | 5 Juice + Audio | not started | | |

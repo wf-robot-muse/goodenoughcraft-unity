@@ -13,6 +13,12 @@ namespace GoodEnoughCraft
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Start()
         {
+            // Frame pacing (Loop 4 fix: smoother movement /
+            // phone performance): cap at 60 with vsync so frame
+            // times are even instead of bursty; WebGL follows the
+            // browser refresh.
+            QualitySettings.vSyncCount = 1;
+            Application.targetFrameRate = 60;
             foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
                 root.SetActive(false);
 
@@ -95,7 +101,7 @@ namespace GoodEnoughCraft
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.30f;
+            sun.intensity = 1.05f;
             sun.shadows = LightShadows.Soft;
             sunGo.transform.rotation = Quaternion.Euler(52f, -32f, 0f);
 

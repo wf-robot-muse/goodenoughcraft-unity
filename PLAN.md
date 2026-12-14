@@ -187,6 +187,30 @@ Loop 4 fix round list (recorded 2026-12-14; build on Wade's confirmation):
 4. Phone performance could be better — profile/optimize, quality tier defaults.
 5. Digging/placing still clunky AND confined to a small portion of the screen — research Minecraft mobile gameplay (videos/docs: touch dig/place anywhere on screen vs crosshair, split controls, tap/hold semantics, block targeting highlight, placement) and mimic as closely as possible. Buttons better (no regression; class-wide audit).
 
+Loop 4 fix round built 2026-12-14 (Wade confirmed; awaiting re-test, Loop 5 NOT started).
+Minecraft touch research (sources: Minecraft Education touch controls
+https://edusupport.minecraft.net/hc/en-us/articles/360055370012-Touch-Controls-for-Minecraft-Education ;
+Bedrock updated touch controls feedback
+https://feedback.minecraft.net/hc/en-us/community/posts/4681918652045-Updated-Touch-Controls-Feedback-Bedrock-Beta ;
+Pocket Edition wiki https://minecraft.wiki/w/Pocket ): Bedrock "Joystick & tap to
+interact" is the default touch model — tap target location = place/use, tap and
+hold target = mine, drag = look, double-tap jump = fly. Actions happen wherever
+the screen is tapped (full-screen targeting at the finger); split/crosshair mode
+is the optional alternative (center crosshair + action buttons). Our bug: the
+joystick claimed the whole left 42% of the screen, confining dig/place to the
+right side — exactly Wade's report.
+Fixes: joystick claim zone is now the bottom-corner thumb area only; every other
+touch is look/tap-place/hold-mine at the finger (incl. upper-left), highlight
+shows under the finger from touch-down, tap-place tolerance window 0.28s,
+drag-look threshold 14px. Smoother movement: 60fps cap + vsync frame pacing,
+camera look smoothing (exp damp), chunk build budget 6->4ms/max 4 per frame.
+Lighting natural retune: noon sun 1.30->1.05, warmer-neutral sun color, brighter
+neutral hemisphere ambient, less saturated sky/dusk, grade contrast 8->4,
+saturation 12->6, exposure -0.05, bloom 0.28->0.18, vignette 0.16->0.10,
+shadow strength 0.92->0.85. "A voxel sandbox" subtitle removed. Phone perf:
+balanced tier renderScale 0.95->0.85, MSAA 2->1, shadow distance 80->70;
+low renderScale 0.75. EditMode 46/46 (new full-screen dig/place zone test).
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

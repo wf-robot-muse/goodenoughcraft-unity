@@ -711,8 +711,6 @@ namespace GoodEnoughCraft
                 _settingsCategory = null;
                 Show(Screen.Settings);
             }, 26, 64);
-            Label(col, "A voxel sandbox", 16,
-                  TextAnchor.MiddleCenter, DimColor);
         }
 
         private void BuildHome()

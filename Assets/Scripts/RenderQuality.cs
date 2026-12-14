@@ -48,14 +48,16 @@ namespace GoodEnoughCraft
                         asset.shadowCascadeCount = 1;
                         asset.shadowDistance = 55f;
                         asset.msaaSampleCount = 1;
-                        asset.renderScale = 0.85f;
+                        asset.renderScale = 0.75f;
                         break;
-                    default: // balanced (phone)
+                    default: // balanced (phone; Loop 4 fix perf:
+                             // render scale + MSAA are the big
+                             // phone costs, shadows/SSAO kept)
                         asset.mainLightShadowmapResolution = 1024;
                         asset.shadowCascadeCount = 2;
-                        asset.shadowDistance = 80f;
-                        asset.msaaSampleCount = 2;
-                        asset.renderScale = 0.95f;
+                        asset.shadowDistance = 70f;
+                        asset.msaaSampleCount = 1;
+                        asset.renderScale = 0.85f;
                         break;
                 }
                 SetSsao(asset, tier != "low", tier == "balanced");
@@ -66,7 +68,7 @@ namespace GoodEnoughCraft
                 sun.shadowBias = 0.03f;
                 sun.shadowNormalBias = 0.6f;
                 sun.shadowNearPlane = 0.5f;
-                sun.shadowStrength = 0.92f;
+                sun.shadowStrength = 0.85f;
             }
             EnsurePostVolume(tier != "low");
             Debug.Log("GEC-RENDER tier=" + tier + " shadows=" + shadows);
@@ -135,21 +137,21 @@ namespace GoodEnoughCraft
                 tonemap.mode.value = TonemappingMode.ACES;
                 var grade = profile.Add<ColorAdjustments>(true);
                 grade.postExposure.overrideState = true;
-                grade.postExposure.value = 0.0f;
+                grade.postExposure.value = -0.05f;
                 grade.contrast.overrideState = true;
-                grade.contrast.value = 8f;
+                grade.contrast.value = 4f;
                 grade.saturation.overrideState = true;
-                grade.saturation.value = 12f;
+                grade.saturation.value = 6f;
                 var bloom = profile.Add<Bloom>(true);
                 bloom.threshold.overrideState = true;
                 bloom.threshold.value = 1.05f;
                 bloom.intensity.overrideState = true;
-                bloom.intensity.value = 0.28f;
+                bloom.intensity.value = 0.18f;
                 bloom.scatter.overrideState = true;
                 bloom.scatter.value = 0.6f;
                 var vignette = profile.Add<Vignette>(true);
                 vignette.intensity.overrideState = true;
-                vignette.intensity.value = 0.16f;
+                vignette.intensity.value = 0.10f;
                 vignette.smoothness.overrideState = true;
                 vignette.smoothness.value = 0.55f;
                 _volume.profile = profile;

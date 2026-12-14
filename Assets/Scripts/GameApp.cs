@@ -485,11 +485,11 @@ namespace GoodEnoughCraft
                 // snow textured, not blown); dusk warm + dim; night
                 // faint blue moonlight so caves/silhouettes read.
                 float sunAmt = Mathf.Clamp01(elevation * 1.7f);
-                _sun.intensity = 0.08f + sunAmt * 1.22f;
+                _sun.intensity = 0.06f + sunAmt * 0.99f; // noon ~1.05, natural
                 _sun.color = Color.Lerp(
                     new Color(0.45f, 0.58f, 0.95f),
-                    Color.Lerp(new Color(1f, 0.52f, 0.28f),
-                               new Color(1f, 0.96f, 0.88f),
+                    Color.Lerp(new Color(1f, 0.62f, 0.40f),
+                               new Color(1f, 0.97f, 0.92f),
                                Mathf.Clamp01(elevation * 2.2f)),
                     Mathf.Clamp01(elevation * 3f + 0.25f));
                 sunDir = -_sun.transform.forward;
@@ -497,22 +497,22 @@ namespace GoodEnoughCraft
             // Hemisphere ambient + sky globals (Loop 4 shader).
             Color ambientSky = Color.Lerp(
                 new Color(0.10f, 0.13f, 0.24f),
-                new Color(0.34f, 0.40f, 0.49f), day);
+                new Color(0.42f, 0.47f, 0.54f), day);
             ambientSky = Color.Lerp(ambientSky,
                 new Color(0.62f, 0.42f, 0.34f), dusk * 0.55f);
             Color ambientGround = Color.Lerp(
                 new Color(0.05f, 0.05f, 0.08f),
-                new Color(0.30f, 0.27f, 0.22f), day);
+                new Color(0.32f, 0.30f, 0.26f), day);
             Shader.SetGlobalColor("_GecAmbientSky",
                 new Color(ambientSky.r, ambientSky.g, ambientSky.b, night));
             Shader.SetGlobalColor("_GecAmbientGround", ambientGround);
             Color skyTop = Color.Lerp(new Color(0.015f, 0.03f, 0.09f),
-                new Color(0.20f, 0.42f, 0.78f), day);
+                new Color(0.25f, 0.47f, 0.80f), day);
             skyTop = Color.Lerp(skyTop, new Color(0.24f, 0.30f, 0.55f),
                                 dusk * 0.6f);
             Color horizon = Color.Lerp(new Color(0.05f, 0.07f, 0.14f),
-                new Color(0.72f, 0.83f, 0.94f), day);
-            horizon = Color.Lerp(horizon, new Color(0.98f, 0.55f, 0.30f),
+                new Color(0.76f, 0.85f, 0.92f), day);
+            horizon = Color.Lerp(horizon, new Color(0.95f, 0.62f, 0.40f),
                                  dusk * 0.8f);
             Shader.SetGlobalColor("_GecSkyTop",
                 new Color(skyTop.r, skyTop.g, skyTop.b, night));

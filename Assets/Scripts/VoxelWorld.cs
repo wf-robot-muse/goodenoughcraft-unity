@@ -11,8 +11,8 @@ namespace GoodEnoughCraft
     public sealed class VoxelWorld : MonoBehaviour
     {
         public const int ViewRadius = 6;
-        private const float BuildBudgetMs = 6f;
-        private const int MaxBuildsPerFrame = 6;
+        private const float BuildBudgetMs = 4f;
+        private const int MaxBuildsPerFrame = 4;
 
         public WorldData Data { get; } = new WorldData();
         public Transform Focus { get; set; }

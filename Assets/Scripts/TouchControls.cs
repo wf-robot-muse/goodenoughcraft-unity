@@ -90,6 +90,9 @@ namespace GoodEnoughCraft
         /// hold; 0.28s read as unresponsive). Tap-to-place window
         /// is the same threshold.</summary>
         public const float MineHoldThreshold = 0.12f;
+        /// <summary>Release within this window (no drag) = tap
+        /// place, Minecraft-style.</summary>
+        public const float TapPlaceWindow = 0.28f;
 
         private bool LeftHanded =>
             InputPoller.Settings != null && InputPoller.Settings.leftHanded;
@@ -140,14 +143,27 @@ namespace GoodEnoughCraft
             }
         }
 
-        private bool InMoveZone(Vector2 pos)
+        /// <summary>Joystick claim zone: bottom corner only
+        /// (Loop 4 fix, Wade: dig/place "confined to a small
+        /// portion of the screen"). Minecraft Bedrock touch mode
+        /// taps/holds ANYWHERE on the target block; the old zone
+        /// claimed the whole left 42% of the screen for the
+        /// joystick, so dig/place only worked on the right side.
+        /// Now only the bottom-corner thumb area starts the
+        /// joystick; every other touch (incl. upper-left) is
+        /// look / tap-place / hold-mine at the finger.</summary>
+        public static bool IsJoystickZone(Vector2 pos, int w, int h,
+                                          bool left)
         {
-            // Joystick half, above the hotbar strip. pos is
-            // bottom-left origin, so the hotbar is at LOW y.
-            if (pos.y < GrayboxHud.HotbarTopFromBottom(_w, _h) + 8f)
-                return false;
-            return LeftHanded ? pos.x > _w * 0.58f : pos.x < _w * 0.42f;
+            float hotbar = GrayboxHud.HotbarTopFromBottom(w, h) + 8f;
+            if (pos.y < hotbar) return false;
+            float zoneTop = hotbar + 120f * ScaleFor(w, h);
+            if (pos.y > zoneTop) return false;
+            return left ? pos.x > w * 0.58f : pos.x < w * 0.42f;
         }
+
+        private bool InMoveZone(Vector2 pos) =>
+            IsJoystickZone(pos, _w, _h, LeftHanded);
 
         private void ResetTouchTracking()
         {
@@ -307,7 +323,7 @@ namespace GoodEnoughCraft
                         {
                             if (!_lookMining && !_lookDragging &&
                                 Vector2.Distance(pos, _lookStart) >
-                                    18 * Scale)
+                                    14 * Scale)
                                 _lookDragging = true;
                             if (_lookDragging)
                                 TouchState.LookDelta += pos - _lookLast;
@@ -322,8 +338,12 @@ namespace GoodEnoughCraft
                         else if (touch.Id == _lookTouchId)
                         {
                             float held = Time.time - _lookStartTime;
-                            if (!_lookDragging && !_lookMining &&
-                                held < MineHoldThreshold &&
+                            // Tap tolerance (Minecraft): a quick tap
+                            // places even if it ran slightly past
+                            // the mine-start threshold; cracking had
+                            // barely begun, intent was a tap.
+                            if (!_lookDragging &&
+                                held < TapPlaceWindow &&
                                 touch.Phase == TouchSamplePhase.Ended)
                             {
                                 TouchState.PlaceTapCount++;
@@ -369,6 +389,12 @@ namespace GoodEnoughCraft
                 _lookMining = true;
             TouchState.Mining = _lookMining && _lookTouchId >= 0;
             if (TouchState.Mining) TouchState.MineScreenPos = _lookLast;
+            // Highlight the block under the finger from touch-down
+            // (Minecraft shows the targeted block immediately),
+            // not only once mining starts.
+            TouchState.Interacting = _lookTouchId >= 0 && !_lookDragging;
+            if (TouchState.Interacting)
+                TouchState.MineScreenPos = _lookLast;
 
             // Joystick axes.
             if (_joyTouchId >= 0)

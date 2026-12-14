@@ -234,6 +234,33 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
+        public void DigPlaceFullScreenNotConfined()
+        {
+            // Loop 4 fix (Wade): dig/place confined to a small
+            // portion of the screen. Minecraft touch mode acts
+            // anywhere on the target; only the bottom-corner
+            // thumb area claims the joystick.
+            Assert.IsFalse(TouchControls.IsJoystickZone(
+                new Vector2(W * 0.15f, H * 0.85f), W, H, false),
+                "upper-left must dig/place/look");
+            Assert.IsFalse(TouchControls.IsJoystickZone(
+                new Vector2(W * 0.15f, H * 0.75f), W, H, false));
+            Assert.IsFalse(TouchControls.IsJoystickZone(
+                new Vector2(W * 0.5f, H * 0.5f), W, H, false));
+            Assert.IsTrue(TouchControls.IsJoystickZone(
+                new Vector2(W * 0.15f, H * 0.45f), W, H, false),
+                "bottom-left corner is the joystick");
+            Assert.IsTrue(TouchControls.IsJoystickZone(
+                new Vector2(W * 0.85f, H * 0.45f), W, H, true));
+            Assert.IsFalse(TouchControls.IsJoystickZone(
+                new Vector2(W * 0.85f, H * 0.85f), W, H, true));
+            Assert.IsFalse(TouchControls.IsJoystickZone(
+                new Vector2(60f, 700f), 390, 844, false));
+            Assert.IsTrue(TouchControls.IsJoystickZone(
+                new Vector2(60f, 300f), 390, 844, false));
+        }
+
+        [Test]
         public void AutoJumpToggleMatchesBehavior()
         {
             // Fresh profile: toggle initial value = effective value

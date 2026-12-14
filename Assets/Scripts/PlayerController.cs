@@ -38,6 +38,8 @@ namespace GoodEnoughCraft
         private Light _flashlight;
         private float _yaw;
         private float _pitch;
+        private float _targetYaw;
+        private float _targetPitch;
         private float _verticalVelocity;
         private Vector3 _velocity;      // smoothed horizontal/fly velocity
         private float _jumpBufferUntil;
@@ -149,8 +151,15 @@ namespace GoodEnoughCraft
         {
             if (_controller != null) _controller.enabled = false;
             transform.position = position;
-            _yaw = yaw;
-            _pitch = Mathf.Clamp(pitch, -89f, 89f);
+            _yaw = _targetYaw = yaw;
+            _pitch = _targetPitch = Mathf.Clamp(pitch, -89f, 89f);
+            // Camera smoothing (Loop 4 fix: smoother movement):
+            // exponential approach to the look target removes
+            // per-frame input jitter without adding lag at
+            // lambda 28 (time constant ~36ms).
+            float lookBlend = 1f - Mathf.Exp(-28f * Time.deltaTime);
+            _yaw = Mathf.LerpAngle(_yaw, _targetYaw, lookBlend);
+            _pitch = Mathf.Lerp(_pitch, _targetPitch, lookBlend);
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             if (Eye != null)
                 Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
@@ -228,18 +237,20 @@ namespace GoodEnoughCraft
             {
                 Vector2 delta = mouse.delta.ReadValue();
                 float sens = settings != null ? settings.mouseSensitivity : 0.12f;
-                _yaw += delta.x * sens;
-                _pitch = Mathf.Clamp(_pitch - delta.y * sens, -89f, 89f);
+                _targetYaw += delta.x * sens;
+                _targetPitch = Mathf.Clamp(
+                    _targetPitch - delta.y * sens, -89f, 89f);
             }
             Vector2 padLook = InputPoller.PadLookDegrees(Time.deltaTime);
-            _yaw += padLook.x;
-            _pitch = Mathf.Clamp(_pitch - padLook.y, -89f, 89f);
+            _targetYaw += padLook.x;
+            _targetPitch = Mathf.Clamp(_targetPitch - padLook.y, -89f, 89f);
             if (TouchState.LookDelta != Vector2.zero)
             {
                 const float touchSens = 0.14f;
-                _yaw += TouchState.LookDelta.x * touchSens;
-                _pitch = Mathf.Clamp(
-                    _pitch - TouchState.LookDelta.y * touchSens, -89f, 89f);
+                _targetYaw += TouchState.LookDelta.x * touchSens;
+                _targetPitch = Mathf.Clamp(
+                    _targetPitch - TouchState.LookDelta.y * touchSens,
+                    -89f, 89f);
                 TouchState.LookDelta = Vector2.zero; // consumed
             }
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
@@ -423,6 +434,7 @@ namespace GoodEnoughCraft
         public static int PlaceTapCount;
         public static int HotbarTapCount;
         public static bool Mining;          // hold-to-mine in progress
+        public static bool Interacting;     // finger down, not dragging
         public static Vector2 MineScreenPos;
         public static Vector2 PlaceScreenPos;
         public static int HotbarTapped = -1; // slot of latest tap
@@ -431,7 +443,7 @@ namespace GoodEnoughCraft
         {
             Active = false;
             MoveAxes = Vector2.zero;
-            Sprint = JumpHeld = DownHeld = Mining = false;
+            Sprint = JumpHeld = DownHeld = Mining = Interacting = false;
             LookDelta = Vector2.zero;
             // SeenEver and press counters intentionally survive.
         }

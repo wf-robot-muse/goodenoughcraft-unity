@@ -308,7 +308,7 @@ namespace GoodEnoughCraft
                                            eye.forward, PlayerController.Reach);
             // Touch mining targets the block under the finger.
             RayHit touchHit = default;
-            bool touchTarget = TouchState.Mining;
+            bool touchTarget = TouchState.Mining || TouchState.Interacting;
             if (touchTarget)
                 touchHit = CastFromScreen(TouchState.MineScreenPos);
 

@@ -211,6 +211,29 @@ shadow strength 0.92->0.85. "A voxel sandbox" subtitle removed. Phone perf:
 balanced tier renderScale 0.95->0.85, MSAA 2->1, shadow distance 80->70;
 low renderScale 0.75. EditMode 46/46 (new full-screen dig/place zone test).
 
+REGRESSION 2026-12-14 (Wade, live 12af796): "I can't move or pan at all now. This is a major problem. Stop introducing bugs."
+Root cause: Loop 4 fix camera-smoothing blend was inserted into
+PlayerController.RestoreState instead of Update — look input accumulated into
+_targetYaw/_targetPitch but _yaw/_pitch never followed, so pan was dead on
+every input path (touch/mouse/gamepad). Harness proof missed it because it
+asserted axes/state, never actual yaw/position change from look drag.
+Contributing: joystick claim zone shrunk to 120px tall was too small in
+portrait (natural thumb start became look/mine, movement never engaged).
+Second pan bug found by harness GEC-MOVEPAN (yaw unchanged): hold-to-mine
+engaged at 0.12s before a slow/low-fps drag crossed the 14px threshold,
+and _lookMining blocked look-dragging forever. Drag now cancels mining.
+Fix: SmoothLook step runs every frame in Update; joystick zone reaches 55%
+of height; regression tests (look smoothing follows target, joystick+look
+simultaneous, portrait thumb zone) + harness GEC-MOVEPAN proof asserting
+real position/yaw/pitch deltas. Movement/pan correctness outranks
+full-screen interact.
+Evidence: EditMode 48/48; Linux build clean; harness 844x390 AND 390x844
+GEC-MOVEPAN posDelta~91.8 yaw 180->211.9 pitch 35->51 (before fix:
+yaw/pitch unchanged), fly/UP/DOWN/lamp/hotbar/flicker/class-audit/E2E
+pause-save-quit-continue pass both orientations; screenshots inspected.
+Mouse/gamepad look share the same SmoothLook target path. Headless frame
+times are software rendering; iOS feel needs Wade's hands.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

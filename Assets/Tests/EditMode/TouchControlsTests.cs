@@ -258,6 +258,57 @@ namespace GoodEnoughCraft.Tests
                 new Vector2(60f, 700f), 390, 844, false));
             Assert.IsTrue(TouchControls.IsJoystickZone(
                 new Vector2(60f, 300f), 390, 844, false));
+            // Regression 2026-12-14 (Wade: can't move): natural
+            // portrait thumb start must claim the joystick.
+            Assert.IsTrue(TouchControls.IsJoystickZone(
+                new Vector2(60f, 430f), 390, 844, false),
+                "portrait thumb height is joystick");
+        }
+
+        [Test]
+        public void LookSmoothingFollowsTarget()
+        {
+            // Regression 2026-12-14 (Wade: can't pan): smoothing
+            // blend was in RestoreState, yaw/pitch never followed
+            // the look target. The step must move toward target
+            // and converge.
+            float yaw = 180f, pitch = 35f;
+            for (int i = 0; i < 60; i++)
+                PlayerController.SmoothLook(yaw, pitch, 240f, 0f,
+                    1f / 60f, out yaw, out pitch);
+            Assert.AreEqual(240f, yaw, 0.5f, "yaw follows target");
+            Assert.AreEqual(0f, pitch, 0.5f, "pitch follows target");
+            // One frame moves partway, not zero, not all.
+            PlayerController.SmoothLook(0f, 0f, 90f, 45f, 1f / 60f,
+                out float y1, out float p1);
+            Assert.Greater(y1, 1f);
+            Assert.Less(y1, 90f);
+            Assert.Greater(p1, 0.5f);
+        }
+
+        [Test]
+        public void JoystickAndLookDragSimultaneous()
+        {
+            // Move + pan together (multi-touch): joystick axes
+            // AND look delta both produced; neither consumed by
+            // the interact layer.
+            var joy = new Vector2(W * 0.2f, H * 0.45f);
+            var look = new Vector2(W * 0.6f, H * 0.6f);
+            Send(S(1, TouchSamplePhase.Began, joy),
+                 S(2, TouchSamplePhase.Began, look));
+            TouchState.LookDelta = Vector2.zero;
+            for (int i = 1; i <= 5; i++)
+                Send(S(1, TouchSamplePhase.Moved,
+                       joy + new Vector2(0, 60)),
+                     S(2, TouchSamplePhase.Moved,
+                       look + new Vector2(i * 20, -i * 10)));
+            Assert.Greater(TouchState.MoveAxes.y, 0.5f,
+                "joystick produces movement");
+            Assert.Greater(TouchState.LookDelta.x, 50f,
+                "look drag produces pan delta");
+            Assert.Less(TouchState.LookDelta.y, -20f);
+            Send(S(1, TouchSamplePhase.Ended, joy),
+                 S(2, TouchSamplePhase.Ended, look));
         }
 
         [Test]

@@ -151,6 +151,53 @@ namespace GoodEnoughCraft
             TouchSample S(int id, TouchSamplePhase ph, Vector2 pos) =>
                 new TouchSample(id, ph, pos);
 
+            // REGRESSION PROOF 2026-12-14 (Wade: can't move or
+            // pan): joystick + look-drag simultaneously must
+            // change BOTH player position and yaw/pitch. Axes
+            // alone are not proof — assert the real transform.
+            {
+                Vector3 pos0 = player.transform.position;
+                float yaw0 = player.Yaw, pitch0 = player.Pitch;
+                var joyP = new Vector2(
+                    left ? Screen.width * 0.78f : Screen.width * 0.20f,
+                    Screen.height * 0.45f);
+                var lookP = new Vector2(Screen.width * 0.6f,
+                                        Screen.height * 0.6f);
+                Send(S(20, TouchSamplePhase.Began, joyP),
+                     S(21, TouchSamplePhase.Began, lookP));
+                Vector2 lookSum = Vector2.zero;
+                for (int i = 1; i <= 40; i++)
+                {
+                    Send(S(20, TouchSamplePhase.Moved,
+                           joyP + new Vector2(0, 65)),
+                         S(21, TouchSamplePhase.Moved,
+                           lookP + new Vector2(i * 6, -i * 3)));
+                    lookSum += TouchState.LookDelta;
+                    yield return null;
+                }
+                Debug.Log("GEC-MOVEPAN joyId=" + touch.JoyTouchId +
+                    " lookId=" + touch.LookTouchId +
+                    " dragging=" + touch.LookDragging +
+                    " lookDeltaSum=" + lookSum +
+                    " targetYaw=" + player.TargetYaw.ToString("F1") +
+                    " targetPitch=" + player.TargetPitch.ToString("F1"));
+                Vector3 pos1 = player.transform.position;
+                Debug.Log("GEC-MOVEPAN posDelta=" +
+                    Vector3.Distance(pos0, pos1).ToString("F2") +
+                    " yaw " + yaw0.ToString("F1") + "->" +
+                    player.Yaw.ToString("F1") +
+                    " pitch " + pitch0.ToString("F1") + "->" +
+                    player.Pitch.ToString("F1") +
+                    " moveAxes=" + TouchState.MoveAxes);
+                Send(S(20, TouchSamplePhase.Ended, joyP),
+                     S(21, TouchSamplePhase.Ended, lookP));
+                yield return null;
+                // Restore a sane view for the rest of the proof.
+                player.RestoreState(pos0, 180f, 35f, true,
+                                    player.FlashlightOn);
+                yield return null;
+            }
+
             // FLY on, then off, then on (state must track presses).
             Send(S(1, TouchSamplePhase.Began, Btn("fly")));
             yield return null; yield return null;

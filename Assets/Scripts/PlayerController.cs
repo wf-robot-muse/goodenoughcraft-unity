@@ -30,6 +30,8 @@ namespace GoodEnoughCraft
         /// <summary>False while menus are open; GameApp owns this.</summary>
         public bool ControlEnabled { get; set; }
         public float Yaw => _yaw;
+        public float TargetYaw => _targetYaw;
+        public float TargetPitch => _targetPitch;
         public float Pitch => _pitch;
         public bool InWaterNow => InWater();
 
@@ -145,6 +147,22 @@ namespace GoodEnoughCraft
                                     float lambda, float dt) =>
             Vector3.Lerp(current, target, 1f - Mathf.Exp(-lambda * dt));
 
+        /// <summary>Camera look smoothing step (Loop 4 fix:
+        /// smoother movement). REGRESSION 2026-12-14: this blend
+        /// was mistakenly placed in RestoreState, so _yaw/_pitch
+        /// never followed the look target and pan was dead.
+        /// It must run every frame in Update after input
+        /// accumulates into the targets.</summary>
+        public static void SmoothLook(float yaw, float pitch,
+                                      float targetYaw, float targetPitch,
+                                      float dt,
+                                      out float newYaw, out float newPitch)
+        {
+            float blend = 1f - Mathf.Exp(-28f * Mathf.Max(dt, 0f));
+            newYaw = Mathf.LerpAngle(yaw, targetYaw, blend);
+            newPitch = Mathf.Lerp(pitch, targetPitch, blend);
+        }
+
         /// <summary>Restore saved transform/state (slot load).</summary>
         public void RestoreState(Vector3 position, float yaw, float pitch,
                                  bool flying, bool flashlight)
@@ -153,13 +171,6 @@ namespace GoodEnoughCraft
             transform.position = position;
             _yaw = _targetYaw = yaw;
             _pitch = _targetPitch = Mathf.Clamp(pitch, -89f, 89f);
-            // Camera smoothing (Loop 4 fix: smoother movement):
-            // exponential approach to the look target removes
-            // per-frame input jitter without adding lag at
-            // lambda 28 (time constant ~36ms).
-            float lookBlend = 1f - Mathf.Exp(-28f * Time.deltaTime);
-            _yaw = Mathf.LerpAngle(_yaw, _targetYaw, lookBlend);
-            _pitch = Mathf.Lerp(_pitch, _targetPitch, lookBlend);
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             if (Eye != null)
                 Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
@@ -253,6 +264,8 @@ namespace GoodEnoughCraft
                     -89f, 89f);
                 TouchState.LookDelta = Vector2.zero; // consumed
             }
+            SmoothLook(_yaw, _pitch, _targetYaw, _targetPitch,
+                       Time.deltaTime, out _yaw, out _pitch);
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
 

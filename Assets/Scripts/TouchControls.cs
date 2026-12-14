@@ -39,6 +39,10 @@ namespace GoodEnoughCraft
     public sealed class TouchControls : MonoBehaviour
     {
         public bool LayerEnabled { get; set; }
+        // Harness diagnostics (regression 2026-12-14).
+        public int JoyTouchId => _joyTouchId;
+        public int LookTouchId => _lookTouchId;
+        public bool LookDragging => _lookDragging;
         public System.Func<bool> IsFlying;
         public System.Func<bool> IsLampOn;
         public System.Func<float> MineProgressProvider;
@@ -157,7 +161,13 @@ namespace GoodEnoughCraft
         {
             float hotbar = GrayboxHud.HotbarTopFromBottom(w, h) + 8f;
             if (pos.y < hotbar) return false;
-            float zoneTop = hotbar + 120f * ScaleFor(w, h);
+            // Regression fix 2026-12-14 (Wade: can't move): the
+            // 120px-tall zone was too small in portrait — a natural
+            // thumb start above it became a look/mine touch and
+            // movement never engaged. Zone reaches 55% of height
+            // (still leaves upper screen for dig/place/look).
+            float zoneTop = Mathf.Max(hotbar + 120f * ScaleFor(w, h),
+                                      h * 0.55f);
             if (pos.y > zoneTop) return false;
             return left ? pos.x > w * 0.58f : pos.x < w * 0.42f;
         }
@@ -321,10 +331,20 @@ namespace GoodEnoughCraft
                         if (touch.Id == _joyTouchId) _joyPos = pos;
                         else if (touch.Id == _lookTouchId)
                         {
-                            if (!_lookMining && !_lookDragging &&
+                            // REGRESSION 2026-12-14 (Wade: can't
+                            // pan): mining engaged at 0.12s before a
+                            // slow/low-fps drag crossed the threshold,
+                            // and _lookMining then blocked dragging
+                            // forever. Dragging must cancel mining
+                            // (Minecraft: drag = look, still hold =
+                            // mine).
+                            if (!_lookDragging &&
                                 Vector2.Distance(pos, _lookStart) >
                                     14 * Scale)
+                            {
                                 _lookDragging = true;
+                                _lookMining = false;
+                            }
                             if (_lookDragging)
                                 TouchState.LookDelta += pos - _lookLast;
                             _lookLast = pos;

@@ -13,10 +13,24 @@ namespace GoodEnoughCraft
     [DefaultExecutionOrder(10)] // after PlayerController look/move
     public sealed class BlockInteractor : MonoBehaviour
     {
+        /// <summary>Target highlight fill alpha (fix round 4:
+        /// Wade liked the old highlight look). Old auto fill was
+        /// 0.28 (whitened the block, "weird highlighting"); round 3
+        /// removed it entirely. Restored at 0.16 WITH the outline,
+        /// so the block reads highlighted but texture stays
+        /// visible.</summary>
+        public const float HighlightAlpha = 0.16f;
+        /// <summary>Dead time between held breaks (fix round 4:
+        /// dig/place clunky). Was 0.25s — a quarter-second stall
+        /// after every block. Minecraft creative has none.</summary>
+        public const float BreakDelaySeconds = 0.05f;
+        /// <summary>Held place repeat (was 0.22s).</summary>
+        public const float PlaceRepeatSeconds = 0.18f;
+
         private int _hotbarTapSeen;
         private int _placeTapSeen;
-        private const float BreakDelay = 0.25f;
-        private const float PlaceRepeat = 0.22f;
+        private const float BreakDelay = BreakDelaySeconds;
+        private const float PlaceRepeat = PlaceRepeatSeconds;
 
         public int SelectedSlot { get; private set; }
         public byte SelectedBlock => Blocks.Hotbar[SelectedSlot];
@@ -60,7 +74,7 @@ namespace GoodEnoughCraft
             var hr = _highlight.GetComponent<MeshRenderer>();
             var highlightMat = new Material(crackMaterial)
             {
-                color = new Color(1f, 1f, 1f, 0.08f),
+                color = new Color(1f, 1f, 1f, HighlightAlpha),
             };
             _highlightMaterial = highlightMat;
             highlightMat.renderQueue = 3001;
@@ -302,15 +316,14 @@ namespace GoodEnoughCraft
             bool hasTarget = shownHit.Hit && shownHit.Normal != Vector3Int.zero;
             string marking = InputPoller.Settings != null
                 ? InputPoller.Settings.targetMarking : "auto";
-            // Fix round 3 (Wade: weird highlighting on dug/placed
-            // blocks): the touch-auto translucent white cube
-            // whitened the whole targeted block. Minecraft marks
-            // the target with an outline only; auto now does the
-            // same on every device. Explicit "highlight" keeps a
-            // faint fill (alpha 0.08, was 0.28).
-            bool useHighlight = marking == "highlight";
-            _outline.SetActive(hasTarget && marking != "off" && !useHighlight);
-            _highlight.SetActive(hasTarget && marking != "off" && useHighlight);
+            // Fix round 4 (Wade liked the old highlight look):
+            // auto/highlight show BOTH the translucent fill
+            // (alpha 0.16, tuned down from the whitening 0.28)
+            // and the outline, with current targeting operation.
+            // "outline" setting = outline only; "off" = neither.
+            bool showFill = marking == "auto" || marking == "highlight";
+            _outline.SetActive(hasTarget && marking != "off");
+            _highlight.SetActive(hasTarget && showFill);
             if (hasTarget)
             {
                 var pos = new Vector3(shownHit.Block.x, shownHit.Block.y,

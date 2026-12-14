@@ -155,6 +155,85 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
+        public void SustainedPressTogglesExactlyOnce()
+        {
+            // Fix round 4 flicker: backend re-reporting Began for a
+            // held touch must not re-trigger FLY/LAMP.
+            int fly = TouchState.FlyPressCount;
+            for (int i = 0; i < 60; i++)
+                Send(S(1, TouchSamplePhase.Began, Btn("fly")));
+            Assert.AreEqual(fly + 1, TouchState.FlyPressCount,
+                "60 re-reported Began = one toggle");
+            Send(S(1, TouchSamplePhase.Ended, Btn("fly")));
+            int lamp = TouchState.LampPressCount;
+            for (int i = 0; i < 60; i++)
+                Send(S(2, TouchSamplePhase.Began, Btn("lamp")));
+            Assert.AreEqual(lamp + 1, TouchState.LampPressCount);
+            Send(S(2, TouchSamplePhase.Ended, Btn("lamp")));
+            // Repeated real taps: one toggle each.
+            for (int tap = 0; tap < 3; tap++)
+            {
+                Send(S(3, TouchSamplePhase.Began, Btn("fly")));
+                Send(S(3, TouchSamplePhase.Ended, Btn("fly")));
+            }
+            Assert.AreEqual(fly + 4, TouchState.FlyPressCount);
+        }
+
+        [Test]
+        public void ResponsiveScalePerFormFactor()
+        {
+            // Phone / tablet / desktop each sized accordingly.
+            Assert.AreEqual(ShellUi.FormFactor.Phone,
+                ShellUi.FormFactorFor(390, 844));
+            Assert.AreEqual(ShellUi.FormFactor.Phone,
+                ShellUi.FormFactorFor(844, 390));
+            Assert.AreEqual(ShellUi.FormFactor.Tablet,
+                ShellUi.FormFactorFor(1180, 820));
+            Assert.AreEqual(ShellUi.FormFactor.Desktop,
+                ShellUi.FormFactorFor(1920, 1080));
+            // Body text px per platform: phone 21, tablet 23,
+            // desktop 25 — none oversized, phone largest relative.
+            Assert.AreEqual(21f, 20f * ShellUi.CanvasScaleFor(390, 844), 0.01f);
+            Assert.AreEqual(23f, 20f * ShellUi.CanvasScaleFor(1180, 820), 0.01f);
+            Assert.AreEqual(25f, 20f * ShellUi.CanvasScaleFor(1920, 1080), 0.01f);
+            // Touch targets: phone JUMP 96px, tablet bigger,
+            // desktop biggest but bounded.
+            Assert.AreEqual(96f,
+                TouchControls.ButtonRect("jump", 844, 390, false).width, 0.01f);
+            Assert.Greater(
+                TouchControls.ButtonRect("jump", 1180, 820, false).width, 96f);
+            Assert.LessOrEqual(
+                TouchControls.ButtonRect("jump", 1920, 1080, false).width, 130f);
+            // Hotbar: phone landscape width-capped ~83, portrait 76.
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(844, 390), 82f);
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(390, 844), 75f);
+            Assert.GreaterOrEqual(GrayboxHud.HotbarSlotSize(1180, 820), 100f);
+        }
+
+        [Test]
+        public void DigPlaceLatencyConstants()
+        {
+            Assert.LessOrEqual(TouchControls.MineHoldThreshold, 0.12f,
+                "crack feedback starts promptly on hold");
+            Assert.LessOrEqual(BlockInteractor.BreakDelaySeconds, 0.05f,
+                "no dead time between held breaks");
+            Assert.LessOrEqual(BlockInteractor.PlaceRepeatSeconds, 0.18f);
+            Assert.Greater(BlockInteractor.HighlightAlpha, 0.08f,
+                "old highlight look restored");
+            Assert.Less(BlockInteractor.HighlightAlpha, 0.28f,
+                "but not the whitening old alpha");
+        }
+
+        [Test]
+        public void DoubleTapJumpWindow()
+        {
+            Assert.IsTrue(TouchControls.IsDoubleTap(10f, 10.2f));
+            Assert.IsTrue(TouchControls.IsDoubleTap(10f, 10.35f));
+            Assert.IsFalse(TouchControls.IsDoubleTap(10f, 10.5f));
+            Assert.IsFalse(TouchControls.IsDoubleTap(-10f, 0f));
+        }
+
+        [Test]
         public void AutoJumpToggleMatchesBehavior()
         {
             // Fresh profile: toggle initial value = effective value

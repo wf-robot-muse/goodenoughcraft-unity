@@ -41,6 +41,7 @@ namespace GoodEnoughCraft
         private float _verticalVelocity;
         private Vector3 _velocity;      // smoothed horizontal/fly velocity
         private float _jumpBufferUntil;
+        private float _lastJumpPressAt = -10f;
         private float _coyoteUntil;
         private Vector3 _spawn;
         private int _flyPressSeen;
@@ -196,6 +197,16 @@ namespace GoodEnoughCraft
             GameSettings settings = InputPoller.Settings;
 
             bool flyPressed = InputPoller.Pressed("fly_toggle");
+            // Minecraft creative: double-tap jump toggles flight.
+            if (InputPoller.Pressed("jump"))
+            {
+                if (TouchControls.IsDoubleTap(_lastJumpPressAt, Time.time))
+                {
+                    flyPressed = true;
+                    _lastJumpPressAt = -10f;
+                }
+                else _lastJumpPressAt = Time.time;
+            }
             if (TouchState.FlyPressCount != _flyPressSeen)
             {
                 _flyPressSeen = TouchState.FlyPressCount;

@@ -44,6 +44,13 @@ namespace GoodEnoughCraft
         public System.Func<float> MineProgressProvider;
 
         private bool _seenTouch;
+        private float _lastJumpPressAt = -10f;
+
+        /// <summary>Minecraft creative: double-tap jump toggles
+        /// flight (alongside the FLY button).</summary>
+        public const float DoubleTapWindow = 0.35f;
+        public static bool IsDoubleTap(float lastPressAt, float now) =>
+            now - lastPressAt <= DoubleTapWindow + 0.001f;
         private int _joyTouchId = -1;
         private Vector2 _joyOrigin;
         private Vector2 _joyPos;
@@ -63,10 +70,18 @@ namespace GoodEnoughCraft
         private int _w = 1280;
         private int _h = 720;
 
-        /// <summary>Touch UI scale. Floor keeps phone targets
-        /// finger-sized: at 844x390 this is 0.9, JUMP = 86 px.</summary>
+        /// <summary>Touch UI scale per form factor (fix round 4:
+        /// match all platforms). Old formula: phone 0.9 but
+        /// tablet/desktop 1.47-1.5 (FLY 106px, JUMP 141px).
+        /// Now phone 1.0 (JUMP 96px, FLY/LAMP 72px), tablet 1.15,
+        /// desktop 1.25.</summary>
         public static float ScaleFor(int w, int h) =>
-            Mathf.Clamp(Mathf.Min(h / 720f, w / 1280f) * 1.6f, 0.9f, 1.5f);
+            ShellUi.FormFactorFor(w, h) switch
+            {
+                ShellUi.FormFactor.Phone => 1.0f,
+                ShellUi.FormFactor.Tablet => 1.15f,
+                _ => 1.25f,
+            };
 
         private float Scale => ScaleFor(_w, _h);
 
@@ -74,7 +89,7 @@ namespace GoodEnoughCraft
         /// (Minecraft: cracking begins almost immediately on
         /// hold; 0.28s read as unresponsive). Tap-to-place window
         /// is the same threshold.</summary>
-        public const float MineHoldThreshold = 0.18f;
+        public const float MineHoldThreshold = 0.12f;
 
         private bool LeftHanded =>
             InputPoller.Settings != null && InputPoller.Settings.leftHanded;
@@ -104,8 +119,10 @@ namespace GoodEnoughCraft
                 return new Rect(x, h - fromBottom - size, size, size);
             }
             // Sit above the hotbar (two rows in portrait are taller).
+            // Above hotbar AND name pill (portrait inspection:
+            // DOWN sat behind the pill).
             float baseFromBottom =
-                GrayboxHud.HotbarTopFromBottom(w, h) - 24f;
+                GrayboxHud.HotbarTopFromBottom(w, h) + 6f;
             switch (name)
             {
                 case "jump":
@@ -113,9 +130,9 @@ namespace GoodEnoughCraft
                 case "down":
                     return FromSide(132 * s, baseFromBottom, 80 * s);
                 case "fly":
-                    return FromSide(20 * s, baseFromBottom + 112 * s, 72 * s);
+                    return FromSide(20 * s, baseFromBottom + 112 * s, 80 * s);
                 case "lamp":
-                    return FromSide(104 * s, baseFromBottom + 112 * s, 72 * s);
+                    return FromSide(112 * s, baseFromBottom + 112 * s, 80 * s);
                 case "pause":
                     return new Rect(left ? w - 80 * s : 16 * s,
                                     16 * s, 64 * s, 64 * s);
@@ -223,13 +240,33 @@ namespace GoodEnoughCraft
                 {
                     case TouchSamplePhase.Began:
                     {
+                        // Fix round 4 (Wade: LAMP/FLY flicker when
+                        // pressed): some WebGL/iOS backends re-report
+                        // Began for a held touch. Without this guard
+                        // each re-report re-increments the press
+                        // counter and the toggle flips every frame.
+                        // A Began for an already-tracked id is a
+                        // held touch, not a new press.
+                        if (_buttonByTouch.ContainsKey(touch.Id) ||
+                            touch.Id == _joyTouchId ||
+                            touch.Id == _lookTouchId)
+                            continue;
                         InputPoller.NoteTouch();
                         string button = ButtonAt(guiPos);
                         if (button != null)
                         {
                             _buttonByTouch[touch.Id] = button;
                             _pressedButtons.Add(button);
-                            if (button == "pause")
+                            if (button == "jump")
+                            {
+                                if (IsDoubleTap(_lastJumpPressAt, Time.time))
+                                {
+                                    TouchState.FlyPressCount++;
+                                    _lastJumpPressAt = -10f;
+                                }
+                                else _lastJumpPressAt = Time.time;
+                            }
+                            else if (button == "pause")
                                 TouchState.PausePressCount++;
                             else if (button == "fly")
                                 TouchState.FlyPressCount++;
@@ -391,7 +428,7 @@ namespace GoodEnoughCraft
             var style = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.RoundToInt(17 * Scale),
+                fontSize = Mathf.RoundToInt(20 * Scale),
                 fontStyle = FontStyle.Bold,
             };
             style.normal.textColor = Color.white;

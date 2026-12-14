@@ -76,8 +76,9 @@ namespace GoodEnoughCraft
                     ExecuteEvents.pointerDownHandler);
                 ExecuteEvents.Execute(button.gameObject, pointer,
                     ExecuteEvents.pointerUpHandler);
+                float pxW = Mathf.Abs(corners[2].x - corners[0].x);
                 Debug.Log($"GEC-BUTTON {screenName} '{name}' " +
-                          $"heightPx={pxH:F0}");
+                          $"heightPx={pxH:F0} widthPx={pxW:F0}");
                 count++;
             }
             Debug.Log($"GEC-BUTTON-AUDIT {screenName} count={count}");
@@ -271,6 +272,72 @@ namespace GoodEnoughCraft
             Send(S(7, TouchSamplePhase.Ended, Btn("lamp")));
             yield return null;
 
+            // Fix round 4 flicker proof: sustained press with
+            // re-reported Began phases = exactly one toggle.
+            {
+                int flyBefore = TouchState.FlyPressCount;
+                bool flyingBefore = player.Flying;
+                for (int i = 0; i < 60; i++)
+                {
+                    Send(S(21, TouchSamplePhase.Began, Btn("fly")));
+                    yield return null;
+                }
+                Debug.Log($"GEC-FLICKER fly sustained60 pressDelta=" +
+                          $"{TouchState.FlyPressCount - flyBefore} " +
+                          $"flying {flyingBefore}->{player.Flying}");
+                Send(S(21, TouchSamplePhase.Ended, Btn("fly")));
+                yield return null;
+                int lampBefore = TouchState.LampPressCount;
+                bool lampStateBefore = player.FlashlightOn;
+                for (int i = 0; i < 60; i++)
+                {
+                    Send(S(22, TouchSamplePhase.Began, Btn("lamp")));
+                    yield return null;
+                }
+                Debug.Log($"GEC-FLICKER lamp sustained60 pressDelta=" +
+                          $"{TouchState.LampPressCount - lampBefore} " +
+                          $"lamp {lampStateBefore}->{player.FlashlightOn}");
+                Send(S(22, TouchSamplePhase.Ended, Btn("lamp")));
+                yield return null;
+            }
+            // Class-wide audit (Wade directive 2026-12-13: interface
+            // change => ALL components of that class tested for the
+            // same issue): sustained re-reported-Began press on
+            // EVERY touch button, exactly one press each; every
+            // hotbar slot tapped and selection verified.
+            foreach (string btnName in new[]
+                     { "pause", "jump", "down" })
+            {
+                int pauseBefore = TouchState.PausePressCount;
+                for (int i = 0; i < 30; i++)
+                {
+                    Send(S(31, TouchSamplePhase.Began, Btn(btnName)));
+                    yield return null;
+                }
+                Debug.Log($"GEC-CLASSAUDIT touch-{btnName} sustained30 " +
+                          $"pauseDelta={TouchState.PausePressCount - pauseBefore} " +
+                          $"jumpHeld={TouchState.JumpHeld} " +
+                          $"downHeld={TouchState.DownHeld}");
+                Send(S(31, TouchSamplePhase.Ended, Btn(btnName)));
+                yield return null;
+                // Pause press pauses the game; resume for the audit.
+                if (btnName == "pause") _app.ResumeGame();
+                yield return null;
+            }
+            for (int slot = 0; slot < Blocks.Hotbar.Length; slot++)
+            {
+                Rect slotRect = GrayboxHud.HotbarSlotRect(
+                    slot, Screen.width, Screen.height);
+                Send(S(32, TouchSamplePhase.Began,
+                       GuiCenterToTouch(slotRect)));
+                yield return null; yield return null;
+                Debug.Log($"GEC-CLASSAUDIT hotbar-slot{slot} " +
+                          $"selected={_app.Interactor.SelectedSlot} " +
+                          $"slotPx={slotRect.width:F0}");
+                Send(S(32, TouchSamplePhase.Ended,
+                       GuiCenterToTouch(slotRect)));
+                yield return null;
+            }
             Debug.Log("GEC-AUTOJUMP touchDefault=" +
                       TouchState.TouchDefaultForAutoJump +
                       " effective=" + _app.Settings.AutoJumpEffective(
@@ -279,6 +346,12 @@ namespace GoodEnoughCraft
 
         private IEnumerator Run()
         {
+            Debug.Log($"GEC-PLATFORM {Screen.width}x{Screen.height} " +
+                      $"form={ShellUi.FormFactorFor(Screen.width, Screen.height)} " +
+                      $"bodyPx={20f * ShellUi.CanvasScaleFor(Screen.width, Screen.height):F0} " +
+                      $"buttonPx={60f * ShellUi.CanvasScaleFor(Screen.width, Screen.height):F0} " +
+                      $"hotbarSlotPx={GrayboxHud.HotbarSlotSize(Screen.width, Screen.height):F0} " +
+                      $"jumpPx={TouchControls.ButtonRect("jump", Screen.width, Screen.height, false).width:F0}");
             // Let the title preview build.
             yield return new WaitForSecondsRealtime(2.5f);
             _app.Ui.Show(ShellUi.Screen.Front);
@@ -410,6 +483,32 @@ namespace GoodEnoughCraft
             yield return Shot("pause");
             AuditButtons("pause");
             AuditSelections("pause");
+            // End-to-end basic-functionality session proof (Wade:
+            // basic normal functionality, Minecraft-mimic):
+            // pause -> resume -> save -> quit -> continue.
+            Debug.Log("GEC-E2E pause screen=" + _app.Ui.Current);
+            _app.ResumeGame();
+            yield return new WaitForSecondsRealtime(0.5f);
+            Debug.Log("GEC-E2E resume screen=" + _app.Ui.Current +
+                      " player=" + (_app.Player != null));
+            Vector3 posBeforeQuit = _app.Player.transform.position;
+            bool saved = _app.SaveSession(showToast: true, force: true);
+            Debug.Log("GEC-E2E save ok=" + saved +
+                      " session=" + _app.SessionLabel);
+            _app.QuitToTitle();
+            yield return new WaitForSecondsRealtime(1f);
+            Debug.Log("GEC-E2E quit screen=" + _app.Ui.Current);
+            yield return Shot("home-after-quit");
+            AuditButtons("home-after-quit");
+            _app.PlayDefaultForShot();
+            yield return new WaitForSecondsRealtime(2.5f);
+            Debug.Log("GEC-E2E continue player=" + (_app.Player != null) +
+                      " posBefore=" + posBeforeQuit +
+                      " posAfter=" + (_app.Player != null
+                          ? _app.Player.transform.position.ToString()
+                          : "none") +
+                      " session=" + _app.SessionLabel);
+            yield return Shot("continue");
             Debug.Log("GEC-SHOT done");
             Application.Quit();
         }

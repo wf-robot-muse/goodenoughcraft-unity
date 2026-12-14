@@ -47,12 +47,13 @@ namespace GoodEnoughCraft
         {
             float userScale = InputPoller.Settings != null
                 ? InputPoller.Settings.hotbarScale : 1f;
-            // Fix round 3: still too small on phone. Near-maximum
-            // that fits: 844 landscape -> ~82px slots (10 across,
-            // 3px gaps), 390 portrait -> ~74px (two rows of 5).
-            float fit = HotbarTwoRows(w, h) ? (w - 24f) / 5f
-                                            : (w - 24f) / 10f;
-            return Mathf.Clamp(Mathf.Min(fit, 92f) * userScale, 44f, 104f);
+            // Fix round 4: still too small. Edge-to-edge fit,
+            // 2px gaps: 844 landscape -> 83px slots (width-capped
+            // by 10 across), 390 portrait -> 76px (two rows of 5),
+            // tablet/desktop cap raised to 100px.
+            float fit = HotbarTwoRows(w, h) ? (w - 10f) / 5f
+                                            : (w - 8f) / 10f;
+            return Mathf.Clamp(Mathf.Min(fit, 100f) * userScale, 44f, 112f);
         }
 
         /// <summary>Distance from screen bottom to hotbar top edge
@@ -61,7 +62,7 @@ namespace GoodEnoughCraft
         {
             float slot = HotbarSlotSize(w, h);
             int rows = HotbarTwoRows(w, h) ? 2 : 1;
-            return 12f + rows * (slot + 3f) + 38f;
+            return 10f + rows * (slot + 2f) + 52f;
         }
 
         public static Rect HotbarSlotRect(int index) =>
@@ -74,11 +75,11 @@ namespace GoodEnoughCraft
             int rows = HotbarTwoRows(w, h) ? 2 : 1;
             int col = index % perRow;
             int row = index / perRow; // 0 = bottom row
-            float totalW = perRow * slot + (perRow - 1) * 3f;
+            float totalW = perRow * slot + (perRow - 1) * 2f;
             float x0 = w / 2f - totalW / 2f;
-            float bottomY = h - 12f - slot; // GUI top-left origin
-            float y = bottomY - row * (slot + 3f);
-            return new Rect(x0 + col * (slot + 3f), y, slot, slot);
+            float bottomY = h - 10f - slot; // GUI top-left origin
+            float y = bottomY - row * (slot + 2f);
+            return new Rect(x0 + col * (slot + 2f), y, slot, slot);
         }
 
         /// <summary>Hotbar slot at a GUI-space point, or -1.</summary>
@@ -142,7 +143,7 @@ namespace GoodEnoughCraft
             var labelStyle = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.RoundToInt(15 * hotbarText),
+                fontSize = Mathf.RoundToInt(18 * hotbarText),
                 fontStyle = FontStyle.Bold,
             };
             for (int i = 0; i < Blocks.Hotbar.Length; i++)
@@ -184,12 +185,14 @@ namespace GoodEnoughCraft
                 }
             }
             // Selected block name on a dark pill above the bar.
-            labelStyle.fontSize = Mathf.RoundToInt(20 * hotbarText);
+            // Fix round 4: text overlay too small — name pill
+            // 20px -> 27px, taller pill.
+            labelStyle.fontSize = Mathf.RoundToInt(27 * hotbarText);
             string selName = Blocks.Name(_interactor.SelectedBlock);
-            float nameW = Mathf.Max(180f, selName.Length * 13f * hotbarText);
+            float nameW = Mathf.Max(230f, selName.Length * 17f * hotbarText);
             float nameY = Screen.height -
-                HotbarTopFromBottom(Screen.width, Screen.height) + 2f;
-            var nameRect = new Rect(cx - nameW / 2f, nameY, nameW, 30f);
+                HotbarTopFromBottom(Screen.width, Screen.height) + 4f;
+            var nameRect = new Rect(cx - nameW / 2f, nameY, nameW, 42f);
             Fill(nameRect, new Color(0f, 0f, 0f, 0.62f));
             labelStyle.normal.textColor = new Color(1f, 0.90f, 0.45f);
             GUI.Label(nameRect, selName, labelStyle);

@@ -98,14 +98,31 @@ namespace GoodEnoughCraft
             BuildOsk(canvasGo.transform);
         }
 
-        /// <summary>Phone-first scale (fix round 3: text too small
-        /// to read on iPhone browser). Keyed to the short side with
-        /// a 0.95 floor: 20-unit body text renders ~19px and
-        /// 60-unit buttons ~57px on a 390px-wide phone, instead of
-        /// the old 0.75 floor (15px text / 45px buttons). Desktop
-        /// (720 short side) lands at 1.33, as before.</summary>
+        /// <summary>Form factor by short side (fix round 4, Wade:
+        /// formatting must match ALL platforms accordingly, not
+        /// just meet the phone). The old short-side/540 scale gave
+        /// phone 0.95 (19px body) but tablet 1.52 / desktop 1.6
+        /// (30-32px body, 91-96px buttons) — oversized there,
+        /// smallest where fingers are. Now each form factor gets
+        /// its own scale: phone 1.05 (21px body, 63px buttons),
+        /// tablet 1.15 (23px, 69px), desktop 1.25 (25px, 75px).</summary>
+        public enum FormFactor { Phone, Tablet, Desktop }
+
+        public static FormFactor FormFactorFor(int w, int h)
+        {
+            int shortSide = Mathf.Min(w, h);
+            return shortSide <= 500 ? FormFactor.Phone
+                 : shortSide <= 900 ? FormFactor.Tablet
+                 : FormFactor.Desktop;
+        }
+
         public static float CanvasScaleFor(int w, int h) =>
-            Mathf.Clamp(Mathf.Min(w, h) / 540f, 0.95f, 1.6f);
+            FormFactorFor(w, h) switch
+            {
+                FormFactor.Phone => 1.05f,
+                FormFactor.Tablet => 1.15f,
+                _ => 1.25f,
+            };
 
         /// <summary>True when the canvas is phone-narrow; rows
         /// stack instead of squeezing (slider rows, manage rows).</summary>
@@ -661,7 +678,7 @@ namespace GoodEnoughCraft
         private void BuildFront()
         {
             Transform col = CenteredColumn(Screen.Front, 460);
-            Label(col, "GoodEnoughCraft", NarrowCanvas ? 33 : 44,
+            Label(col, "GoodEnoughCraft", NarrowCanvas ? 27 : 44,
                   TextAnchor.MiddleCenter,
                   TextColor, bold: true);
             Label(col, "Explore · mine · place · build", 18,
@@ -1318,7 +1335,7 @@ namespace GoodEnoughCraft
             rect.anchorMin = new Vector2(0.5f, 0);
             rect.anchorMax = new Vector2(0.5f, 0);
             rect.pivot = new Vector2(0.5f, 0);
-            rect.sizeDelta = new Vector2(900, 52);
+            rect.sizeDelta = new Vector2(900, 64);
             rect.anchoredPosition = new Vector2(0, 18);
             var image = go.AddComponent<Image>();
             image.color = new Color(0, 0, 0, 0.85f);
@@ -1328,7 +1345,7 @@ namespace GoodEnoughCraft
             Stretch(textGo.AddComponent<RectTransform>());
             _toastText = textGo.AddComponent<Text>();
             _toastText.font = _font;
-            _toastText.fontSize = 21;
+            _toastText.fontSize = 24;
             _toastText.alignment = TextAnchor.MiddleCenter;
             _toastText.color = TextColor;
             _toastText.raycastTarget = false;

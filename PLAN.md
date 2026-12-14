@@ -162,6 +162,15 @@ Linux build clean; harness screenshots + interaction proof at
 software rendering, not device performance; iOS feel/readability
 needs Wade's hands. Snow blown-white remains Loop 4.
 
+Loop 3 fix round 3 re-test (Wade, 2026-12-13): "1/2. Doesn't have to formatted to just meet the phone. It needs to match all platforms accordingly. 7. Is still clunky. Liked the old highlight look but how this currently operates. 8. Button selection isn't working correctly. Lamp and fly selections flicker when trying to press them. 9. Is still clunky. 10. Hot bar is still small so is text overlay."
+
+Fix round 4 list (recorded 2026-12-13; build on Wade's confirmation):
+1. Formatting must match ALL platforms accordingly (responsive per platform/form factor), not just meet the phone — verify phone portrait/landscape, tablet, desktop; no platform compromised for another.
+2. Item 7 still clunky; Wade liked the OLD highlight look — restore that appearance while keeping current targeting operation (interpretation to confirm in packet; record his words verbatim above).
+3. Button selection not working correctly: LAMP and FLY selections flicker when pressed — diagnose touch press flicker (repeated toggle/highlight oscillation), fix, proof with sustained press harness.
+4. Digging/placing still clunky — deeper Minecraft-parity pass (input latency, tap/hold thresholds, targeting, feedback timing) with measured timings.
+5. Hotbar still small; text overlay (block name/HUD text) also small — enlarge both on phone without breaking other platforms.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

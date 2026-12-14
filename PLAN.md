@@ -178,6 +178,15 @@ Fix round 4 built 2026-12-13 (basic-functionality round; awaiting Wade re-test; 
 - Fixes: form-factor scales phone 1.05/tablet 1.15/desktop 1.25 (body 21/23/25px, buttons 63/69/75px; touch JUMP 96/110/120px); old highlight look restored (fill alpha 0.16 + outline, was whitening 0.28 then outline-only); double-tap JUMP/Space fly toggle (Minecraft creative) alongside FLY button; break delay 0.05s, place repeat 0.18s, mine threshold 0.12s; hotbar edge-to-edge (phone 76 portrait/84 landscape, tablet/desktop 100px), name pill 27px, toast 24px; title wrap + LAMP label clip + portrait DOWN-behind-pill found in screenshot inspection and fixed.
 - Evidence: EditMode 44/44; Linux build clean; harness at 390x844/844x390/1180x820/1920x1080/1280x720 (90 screenshots inspected): flicker sustained-60 pressDelta=1 both FLY/LAMP all sizes; class-wide audit per size = 80 menu buttons, 13 touch/hotbar class checks, toggles/sliders; E2E pause->resume->save ok->quit Home->continue same session/position all sizes. Headless frame times software rendering, not device performance; iOS feel/readability needs Wade's hands.
 
+Loop 4 gate re-test (Wade, 2026-12-14): "1. Better but could still improve with smoother movement. 2. Not really natural. 3. Better, but why 'a voxel sandbox' on the main menu. 4. Could be better. 5. Buttons better. Digging and placing still clunky and also confined to a small portion of the screen. I don't like this. I want the digging and placing to mimic as closely as possible to how Minecraft does it. Watch videos of gameplay if necessary to figure it out."
+
+Loop 4 fix round list (recorded 2026-12-14; build on Wade's confirmation):
+1. Smoother movement (frame pacing, interpolation, input smoothing, streaming hitch reduction).
+2. Lighting not really natural — retune sun/ambient/sky/tonemapping toward natural; screenshot evidence noon/dawn/dusk/night.
+3. Remove/replace "a voxel sandbox" subtitle on main menu (Wade questioned it).
+4. Phone performance could be better — profile/optimize, quality tier defaults.
+5. Digging/placing still clunky AND confined to a small portion of the screen — research Minecraft mobile gameplay (videos/docs: touch dig/place anywhere on screen vs crosshair, split controls, tap/hold semantics, block targeting highlight, placement) and mimic as closely as possible. Buttons better (no regression; class-wide audit).
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

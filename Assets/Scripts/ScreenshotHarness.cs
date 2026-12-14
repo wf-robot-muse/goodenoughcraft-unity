@@ -434,6 +434,11 @@ namespace GoodEnoughCraft
             yield return Shot("game-night");
             _app.PrepareShotView(night: true, flashlight: true);
             yield return Shot("game-night-flashlight");
+            // Loop 4 lighting set: dawn + dusk colour ramps.
+            _app.PrepareShotTime(0.285f, false);
+            yield return Shot("game-dawn");
+            _app.PrepareShotTime(0.715f, false);
+            yield return Shot("game-dusk");
             // Dig/place visual proof: tap centre to place, hold
             // centre to mine (crack + outline, no white highlight
             // cube — fix round 3 weird-highlighting item).

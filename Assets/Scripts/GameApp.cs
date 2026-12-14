@@ -35,6 +35,7 @@ namespace GoodEnoughCraft
         private Material _outlineMaterial;
         private Material _crackMaterial;
         private Light _sun;
+        public Light Sun => _sun;
         private ShellUi _ui;
         private State _state = State.Title;
 
@@ -116,6 +117,7 @@ namespace GoodEnoughCraft
         private void LoadSelectedSettings()
         {
             Settings = Store.LoadSettings(SelectedProfileId);
+            RenderQuality.Apply(Settings, _sun);
             InputPoller.Settings = Settings;
             InputPoller.InvalidateCache();
         }
@@ -183,8 +185,7 @@ namespace GoodEnoughCraft
             _previewCamera = camGo.AddComponent<Camera>();
             _previewCamera.fieldOfView = 60f;
             _previewCamera.farClipPlane = 260f;
-            _previewCamera.clearFlags = CameraClearFlags.SolidColor;
-            _previewCamera.backgroundColor = new Color(0.62f, 0.78f, 0.90f);
+            RenderQuality.ConfigureCamera(_previewCamera);
             camGo.AddComponent<AudioListener>();
             world.Focus = camGo.transform;
             _previewAngle = 0f;
@@ -329,6 +330,22 @@ namespace GoodEnoughCraft
             ApplyDayNight();
         }
 
+        /// <summary>Screenshot harness: arbitrary time of day.</summary>
+        public void PrepareShotTime(float timeOfDay, bool flashlight)
+        {
+            if (_player == null) return;
+            Settings.dayNightCycle = true;
+            _timeOfDay = timeOfDay;
+            int surface = TerrainGenerator.SurfaceHeight(
+                TerrainGenerator.SpawnX, TerrainGenerator.SpawnZ);
+            Vector3 pos = new Vector3(TerrainGenerator.SpawnX + 0.5f,
+                                      surface + 4.5f,
+                                      TerrainGenerator.SpawnZ + 8f);
+            _player.RestoreState(pos, 180f, 35f, true, flashlight);
+            if (_hud != null) _hud.SuppressClickOverlay = true;
+            ApplyDayNight();
+        }
+
         private void DestroySession()
         {
             PlayerController.ClearFlashlightGlobals();
@@ -453,32 +470,70 @@ namespace GoodEnoughCraft
             float t = Settings != null && Settings.dayNightCycle
                 ? _timeOfDay : 0.5f;
             float elevation = Mathf.Sin((t - 0.25f) * Mathf.PI * 2f);
+            float day = Mathf.Clamp01(elevation * 1.8f + 0.25f);
+            float dusk = Mathf.Clamp01(1f - Mathf.Abs(elevation) * 1.9f)
+                         * (elevation > -0.25f ? 1f : 0f);
+            float night = 1f - day;
+            Vector3 sunDir = Vector3.up;
             if (_sun != null)
             {
-                float pitch = -15f + 70f * Mathf.Clamp01(elevation);
-                float yaw = Mathf.Lerp(-70f, 70f, Mathf.Clamp01((t - 0.25f) * 2f));
+                float pitch = -12f + 68f * Mathf.Clamp01(elevation);
+                float yaw = Mathf.Lerp(-75f, 75f,
+                    Mathf.Clamp01((t - 0.25f) * 2f));
                 _sun.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
-                _sun.intensity = Mathf.Clamp01(elevation * 1.6f) * 1.15f + 0.02f;
-                _sun.color = Color.Lerp(new Color(1f, 0.55f, 0.35f),
-                                        Color.white,
-                                        Mathf.Clamp01(elevation * 2f));
+                // Loop 4: real URP sun. Noon 2.4 (ACES rolloff keeps
+                // snow textured, not blown); dusk warm + dim; night
+                // faint blue moonlight so caves/silhouettes read.
+                float sunAmt = Mathf.Clamp01(elevation * 1.7f);
+                _sun.intensity = 0.08f + sunAmt * 1.22f;
+                _sun.color = Color.Lerp(
+                    new Color(0.45f, 0.58f, 0.95f),
+                    Color.Lerp(new Color(1f, 0.52f, 0.28f),
+                               new Color(1f, 0.96f, 0.88f),
+                               Mathf.Clamp01(elevation * 2.2f)),
+                    Mathf.Clamp01(elevation * 3f + 0.25f));
+                sunDir = -_sun.transform.forward;
             }
-            float day = Mathf.Clamp01(elevation * 1.8f + 0.25f);
-            // The graybox shader ignores scene lights; this global
-            // tint is what makes night/caves actually dark and the
-            // flashlight meaningful.
-            Shader.SetGlobalColor("_GecDayTint", Color.Lerp(
-                new Color(0.13f, 0.16f, 0.27f), Color.white, day));
-            var sky = Color.Lerp(new Color(0.05f, 0.07f, 0.14f),
-                                 new Color(0.62f, 0.78f, 0.90f), day);
-            RenderSettings.fogColor = sky;
-            RenderSettings.ambientLight = Color.Lerp(
-                new Color(0.10f, 0.11f, 0.16f),
-                new Color(0.55f, 0.58f, 0.62f), day);
+            // Hemisphere ambient + sky globals (Loop 4 shader).
+            Color ambientSky = Color.Lerp(
+                new Color(0.10f, 0.13f, 0.24f),
+                new Color(0.34f, 0.40f, 0.49f), day);
+            ambientSky = Color.Lerp(ambientSky,
+                new Color(0.62f, 0.42f, 0.34f), dusk * 0.55f);
+            Color ambientGround = Color.Lerp(
+                new Color(0.05f, 0.05f, 0.08f),
+                new Color(0.30f, 0.27f, 0.22f), day);
+            Shader.SetGlobalColor("_GecAmbientSky",
+                new Color(ambientSky.r, ambientSky.g, ambientSky.b, night));
+            Shader.SetGlobalColor("_GecAmbientGround", ambientGround);
+            Color skyTop = Color.Lerp(new Color(0.015f, 0.03f, 0.09f),
+                new Color(0.20f, 0.42f, 0.78f), day);
+            skyTop = Color.Lerp(skyTop, new Color(0.24f, 0.30f, 0.55f),
+                                dusk * 0.6f);
+            Color horizon = Color.Lerp(new Color(0.05f, 0.07f, 0.14f),
+                new Color(0.72f, 0.83f, 0.94f), day);
+            horizon = Color.Lerp(horizon, new Color(0.98f, 0.55f, 0.30f),
+                                 dusk * 0.8f);
+            Shader.SetGlobalColor("_GecSkyTop",
+                new Color(skyTop.r, skyTop.g, skyTop.b, night));
+            Shader.SetGlobalColor("_GecSkyHorizon", horizon);
+            Shader.SetGlobalVector("_GecSunDir", new Vector4(
+                sunDir.x, sunDir.y, sunDir.z,
+                Mathf.Clamp01(elevation * 2f + 0.15f)));
+            Shader.SetGlobalColor("_GecSunColor",
+                _sun != null ? _sun.color : Color.white);
+            RenderSettings.fogColor = horizon;
+            RenderSettings.ambientLight = ambientSky;
+            // Swim fog: dense blue while the eye is underwater.
+            bool inWater = _player != null && _player.InWaterNow;
+            RenderSettings.fogStartDistance = inWater ? 1f : 55f;
+            RenderSettings.fogEndDistance = inWater ? 26f : 135f;
+            if (inWater)
+                RenderSettings.fogColor = new Color(0.05f, 0.22f, 0.45f);
             if (_player != null && _player.Eye != null)
-                _player.Eye.backgroundColor = sky;
+                _player.Eye.backgroundColor = horizon;
             if (_previewCamera != null)
-                _previewCamera.backgroundColor = sky;
+                _previewCamera.backgroundColor = horizon;
         }
 
         // ------------------------------------------------------- export/import
@@ -589,6 +644,7 @@ namespace GoodEnoughCraft
         // -------------------------------------------------------------- update
 
         private bool _wasPointerLocked;
+        private bool _wasInWater;
         private float _lockedSince = -100f;
 
         private void Update()
@@ -611,6 +667,12 @@ namespace GoodEnoughCraft
                 {
                     _timeOfDay = (_timeOfDay + Time.deltaTime / 600f) % 1f;
                     ApplyDayNight();
+                }
+                bool inWaterNow = _player != null && _player.InWaterNow;
+                if (inWaterNow != _wasInWater)
+                {
+                    _wasInWater = inWaterNow;
+                    ApplyDayNight(); // swim fog in/out
                 }
                 _autosaveTimer -= Time.deltaTime;
                 if (_autosaveTimer <= 0f)

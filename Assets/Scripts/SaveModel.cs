@@ -123,6 +123,8 @@ namespace GoodEnoughCraft
         public float hotbarTextScale = 1f;
         public bool leftHanded;
         public bool dayNightCycle; // OFF default: permanent noon (issue #11)
+        public string graphicsQuality = "auto"; // auto|high|balanced|low (Loop 4)
+        public bool shadowsEnabled = true; // Loop 4 sun shadows
         public bool autoJumpSet;
         public bool autoJump;
         public string targetMarking = "auto"; // auto|outline|highlight|off
@@ -155,6 +157,9 @@ namespace GoodEnoughCraft
                 musicStyle != "shore" && musicStyle != "custom" &&
                 musicStyle != "off")
                 musicStyle = "meadow";
+            if (graphicsQuality != "auto" && graphicsQuality != "high" &&
+                graphicsQuality != "balanced" && graphicsQuality != "low")
+                graphicsQuality = "auto";
             if (targetMarking != "auto" && targetMarking != "outline" &&
                 targetMarking != "highlight" && targetMarking != "off")
                 targetMarking = "auto";

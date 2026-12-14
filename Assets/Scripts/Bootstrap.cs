@@ -31,7 +31,17 @@ namespace GoodEnoughCraft
             }
             // Shader globals default to zero; seed daylight before
             // the first frame (GameApp.ApplyDayNight takes over).
-            Shader.SetGlobalColor("_GecDayTint", Color.white);
+            Shader.SetGlobalColor("_GecAmbientSky",
+                new Color(0.34f, 0.40f, 0.49f, 0f));
+            Shader.SetGlobalColor("_GecAmbientGround",
+                new Color(0.30f, 0.27f, 0.22f, 1f));
+            Shader.SetGlobalColor("_GecSkyTop",
+                new Color(0.20f, 0.42f, 0.78f, 0f));
+            Shader.SetGlobalColor("_GecSkyHorizon",
+                new Color(0.72f, 0.83f, 0.94f, 1f));
+            Shader.SetGlobalVector("_GecSunDir",
+                new Vector4(0.45f, 0.78f, -0.43f, 1f));
+            Shader.SetGlobalColor("_GecSunColor", Color.white);
             Shader.SetGlobalColor("_GecFlashColor",
                 new Color(1f, 0.95f, 0.85f, 0f));
             Shader.SetGlobalVector("_GecFlashPos", new Vector4(0, 0, 0, 30f));
@@ -44,10 +54,26 @@ namespace GoodEnoughCraft
                 opaqueMaterial.mainTexture = atlas;
                 waterMaterial.mainTexture = atlas;
             }
+            // Loop 4 materials: opaque = alpha-cutout leaves +
+            // faint specular; water = transparent, double-sided
+            // (visible from below), sun-glint specular, no shadow cast.
+            opaqueMaterial.SetFloat("_Cutoff", 0.5f);
+            opaqueMaterial.SetFloat("_Specular", 0.05f);
             waterMaterial.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
             waterMaterial.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
             waterMaterial.SetFloat("_ZWrite", 0f);
+            waterMaterial.SetFloat("_Cull", 0f);
+            waterMaterial.SetFloat("_Specular", 1f);
+            waterMaterial.SetFloat("_CastShadow", 0f);
             waterMaterial.renderQueue = 3000;
+
+            // Gradient sky + sun disc (Loop 4).
+            Shader skyShader = Resources.Load<Shader>("GecSky");
+            if (skyShader != null)
+                RenderSettings.skybox = new Material(skyShader)
+                    { name = "GecSky" };
+            RenderSettings.ambientMode =
+                UnityEngine.Rendering.AmbientMode.Flat;
 
             Shader spriteShader = Shader.Find("Sprites/Default");
             var outlineMaterial = new Material(
@@ -69,12 +95,14 @@ namespace GoodEnoughCraft
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.15f;
+            sun.intensity = 1.30f;
+            sun.shadows = LightShadows.Soft;
             sunGo.transform.rotation = Quaternion.Euler(52f, -32f, 0f);
 
             // Named GameApp: the WebGL import bridge SendMessages here.
             var appGo = new GameObject("GameApp");
             var app = appGo.AddComponent<GameApp>();
+            RenderQuality.Apply(null, sun);
             app.Init(opaqueMaterial, waterMaterial, outlineMaterial,
                      crackMaterial, sun);
             if (ScreenshotHarness.Requested(out string shotDir))

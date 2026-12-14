@@ -68,8 +68,7 @@ namespace GoodEnoughCraft
             Eye.fieldOfView = 75f;
             Eye.nearClipPlane = 0.08f;
             Eye.farClipPlane = 260f;
-            Eye.clearFlags = CameraClearFlags.SolidColor;
-            Eye.backgroundColor = new Color(0.62f, 0.78f, 0.90f);
+            RenderQuality.ConfigureCamera(Eye);
             eyeGo.AddComponent<AudioListener>();
 
             var lampGo = new GameObject("Flashlight");

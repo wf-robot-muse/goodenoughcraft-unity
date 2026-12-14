@@ -678,9 +678,30 @@ namespace GoodEnoughCraft
         private void BuildFront()
         {
             Transform col = CenteredColumn(Screen.Front, 460);
-            Label(col, "GoodEnoughCraft", NarrowCanvas ? 27 : 44,
-                  TextAnchor.MiddleCenter,
-                  TextColor, bold: true);
+            // Loop 4: block-built logo (tools/make_logo.py, atlas-
+            // filled 5x7 glyphs) over the lit preview world.
+            Texture2D logoTex = Resources.Load<Texture2D>("logo");
+            if (logoTex != null)
+            {
+                var logoGo = new GameObject("Logo");
+                logoGo.transform.SetParent(col, false);
+                var logoImg = logoGo.AddComponent<Image>();
+                logoImg.sprite = Sprite.Create(logoTex,
+                    new Rect(0, 0, logoTex.width, logoTex.height),
+                    new Vector2(0.5f, 0.5f));
+                logoImg.preserveAspect = true;
+                logoImg.raycastTarget = false;
+                var logoLayout = logoGo.AddComponent<LayoutElement>();
+                logoLayout.minHeight = NarrowCanvas ? 92f : 118f;
+                logoLayout.preferredHeight = logoLayout.minHeight;
+                logoLayout.flexibleWidth = 1f;
+            }
+            else
+            {
+                Label(col, "GoodEnoughCraft", NarrowCanvas ? 27 : 44,
+                      TextAnchor.MiddleCenter,
+                      TextColor, bold: true);
+            }
             Label(col, "Explore · mine · place · build", 18,
                   TextAnchor.MiddleCenter, DimColor);
             MakeButton(col, "Start", () => Show(Screen.Home), 26, 64, accent: true);
@@ -921,7 +942,7 @@ namespace GoodEnoughCraft
                 case "audio":
                     return $"Music: {s.musicStyle} · Music {Pct(s.musicVolume)} · Effects {Pct(s.sfxVolume)}";
                 case "gameplay":
-                    return $"Day/night cycle: {OnOff(s.dayNightCycle)}";
+                    return $"Day/night: {OnOff(s.dayNightCycle)} · Graphics: {s.graphicsQuality} · Shadows: {OnOff(s.shadowsEnabled)}";
                 case "profile":
                     return WebFileBridge.IsWebGl
                         ? "Sync folder: not available on WebGL"
@@ -1105,6 +1126,34 @@ namespace GoodEnoughCraft
                     Label(page,
                         "Off = permanent noon. On resumes the cycle from " +
                         "the world's saved time.", 16,
+                        TextAnchor.MiddleLeft, DimColor);
+                    Label(page, "Graphics quality", 20,
+                          TextAnchor.MiddleLeft, TextColor, true);
+                    GameObject qualityRow = Row(page);
+                    foreach (string q in new[]
+                             { "auto", "high", "balanced", "low" })
+                    {
+                        string captured = q;
+                        MakeButton(qualityRow.transform,
+                            (s.graphicsQuality == q ? "● " : "") + q,
+                            () =>
+                            {
+                                s.graphicsQuality = captured;
+                                _app.SaveSettings();
+                                RenderQuality.Apply(s, _app.Sun);
+                                Show(Screen.Settings);
+                            }, 16, 56, accent: s.graphicsQuality == q);
+                    }
+                    MakeToggle(page, "Sun shadows", s.shadowsEnabled, v =>
+                    {
+                        s.shadowsEnabled = v;
+                        _app.SaveSettings();
+                        RenderQuality.Apply(s, _app.Sun);
+                    });
+                    Label(page,
+                        "Auto picks by device (phone = balanced, " +
+                        "desktop = high). Lower quality if the frame " +
+                        "rate drops.", 16,
                         TextAnchor.MiddleLeft, DimColor);
                     break;
 

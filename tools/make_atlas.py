@@ -160,6 +160,11 @@ def main():
     fill_noise(img, xy, (52, 104, 40), r, 16)
     speckle(img, xy, [(30, 66, 24), (24, 52, 18)], 120, r)
     speckle(img, xy, [(76, 132, 56)], 60, r)
+    # Loop 4: alpha-cutout holes (shader _Cutoff) for leaf depth.
+    px = img.load()
+    for _ in range(34):
+        x = r.randrange(TILE); y = r.randrange(TILE)
+        px[xy[0] + x, xy[1] + y] = (20, 44, 16, 0)
 
     # sand
     xy = tile_origin("sand", TILES)
@@ -184,21 +189,24 @@ def main():
                                 fill=vary((150, 74, 56), r, 10) + (255,))
     img.paste(btile, xy)
 
-    # glass: pale translucent-look tile (rendered opaque) with a frame
+    # glass: Loop 4 real transparency — faint fill, solid frame/streak.
     xy = tile_origin("glass", TILES)
     r = rng_for("glass")
-    fill_noise(img, xy, (206, 232, 238), r, 4)
+    px = img.load()
+    for y in range(TILE):
+        for x in range(TILE):
+            px[xy[0] + x, xy[1] + y] = (190, 224, 235, 36)
     draw.rectangle([xy[0], xy[1], xy[0] + TILE - 1, xy[1] + TILE - 1],
-                   outline=(150, 190, 200, 255), width=2)
+                   outline=(170, 205, 218, 235), width=2)
     for i in range(9):
-        img.putpixel((xy[0] + 5 + i, xy[1] + 20 - i), (255, 255, 255, 255))
-        img.putpixel((xy[0] + 6 + i, xy[1] + 20 - i), (255, 255, 255, 255))
+        img.putpixel((xy[0] + 5 + i, xy[1] + 20 - i), (255, 255, 255, 200))
+        img.putpixel((xy[0] + 6 + i, xy[1] + 20 - i), (255, 255, 255, 200))
 
     # snow_top
     xy = tile_origin("snow_top", TILES)
     r = rng_for("snow_top")
-    fill_noise(img, xy, (238, 242, 246), r, 5)
-    speckle(img, xy, [(214, 224, 234)], 30, r)
+    fill_noise(img, xy, (208, 218, 230), r, 7)
+    speckle(img, xy, [(188, 200, 216), (228, 236, 244)], 70, r)
 
     # snow_side: dirt with a thick snow cap
     xy = tile_origin("snow_side", TILES)
@@ -208,7 +216,7 @@ def main():
     for x in range(TILE):
         depth = 10 + r.randint(0, 3)
         for y in range(depth):
-            px[xy[0] + x, xy[1] + y] = vary((238, 242, 246), r, 5) + (255,)
+            px[xy[0] + x, xy[1] + y] = vary((208, 218, 230), r, 7) + (255,)
 
     # ores: stone base with mineral blobs
     def ore(name, blob_colors):

@@ -39,5 +39,23 @@ namespace GoodEnoughCraft.Tests
             Assert.IsTrue(settings.AutoJumpEffective(touchAvailable: true));
             Assert.IsFalse(settings.AutoJumpEffective(touchAvailable: false));
         }
+
+        [Test]
+        public void GraphicsQualityDefaultsAndValidation()
+        {
+            var settings = new GameSettings();
+            Assert.AreEqual("auto", settings.graphicsQuality);
+            Assert.IsTrue(settings.shadowsEnabled);
+            settings.graphicsQuality = "ultra-bogus";
+            settings.Validate();
+            Assert.AreEqual("auto", settings.graphicsQuality);
+            settings.graphicsQuality = "low";
+            settings.Validate();
+            Assert.AreEqual("low", settings.graphicsQuality);
+            // Explicit tier wins over form-factor auto detection.
+            Assert.AreEqual("low", RenderQuality.EffectiveTier(settings));
+            settings.graphicsQuality = "high";
+            Assert.AreEqual("high", RenderQuality.EffectiveTier(settings));
+        }
     }
 }

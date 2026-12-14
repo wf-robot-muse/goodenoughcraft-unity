@@ -6,7 +6,7 @@ namespace GoodEnoughCraft
     /// <summary>
     /// Culled-face chunk meshing: a face is emitted only where the
     /// neighbouring block does not hide it. UVs sample the procedural
-    /// texture atlas; vertex colours carry directional shade x AO.
+    /// texture atlas; vertex colours carry per-vertex AO.
     /// </summary>
     public static class ChunkMesher
     {
@@ -18,7 +18,10 @@ namespace GoodEnoughCraft
             new Vector3Int(0, 0, 1), new Vector3Int(0, 0, -1),
         };
 
-        private static readonly float[] Shades = { 0.80f, 0.80f, 1.0f, 0.55f, 0.68f, 0.68f };
+        // Loop 4: real NdotL lighting does directional shading;
+        // vertex colour is AO only (bottom faces keep a slight
+        // baked dim so cave ceilings read). 
+        private static readonly float[] Shades = { 1.0f, 1.0f, 1.0f, 0.82f, 1.0f, 1.0f };
         private static readonly int[] FaceKinds = { 0, 0, 1, 2, 0, 0 };
 
         private static readonly Vector3[,] Corners =

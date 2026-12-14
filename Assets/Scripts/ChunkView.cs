@@ -22,8 +22,11 @@ namespace GoodEnoughCraft
             _filter = gameObject.AddComponent<MeshFilter>();
             var renderer = gameObject.AddComponent<MeshRenderer>();
             renderer.sharedMaterials = new[] { opaqueMaterial, waterMaterial };
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
+            // Loop 4: terrain/trees cast + receive sun shadows.
+            // Water/glass submesh is excluded in the shader's
+            // ShadowCaster pass (_CastShadow=0 on water material).
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            renderer.receiveShadows = true;
             _collider = gameObject.AddComponent<MeshCollider>();
         }
 

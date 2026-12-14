@@ -73,7 +73,7 @@ namespace GoodEnoughCraft
                 case Leaves: return new Color(0.20f, 0.44f, 0.17f);
                 case Sand: return new Color(0.82f, 0.71f, 0.46f);
                 case Brick: return new Color(0.58f, 0.27f, 0.21f);
-                case Water: return new Color(0.20f, 0.43f, 0.78f, 0.65f);
+                case Water: return new Color(0.20f, 0.43f, 0.78f, 0.80f);
                 case CoalOre: return new Color(0.34f, 0.34f, 0.36f);
                 case IronOre: return new Color(0.66f, 0.56f, 0.48f);
                 case GoldOre: return new Color(0.78f, 0.66f, 0.30f);
@@ -81,7 +81,7 @@ namespace GoodEnoughCraft
                     return face == 1 ? new Color(0.92f, 0.94f, 0.96f)
                          : face == 2 ? new Color(0.45f, 0.32f, 0.20f)
                          : new Color(0.70f, 0.74f, 0.72f);
-                case Glass: return new Color(0.81f, 0.91f, 0.93f, 0.45f);
+                case Glass: return new Color(0.81f, 0.91f, 0.93f, 1f); // atlas alpha governs (Loop 4)
                 case Cactus:
                     return face == 0 ? new Color(0.23f, 0.50f, 0.21f)
                                      : new Color(0.30f, 0.58f, 0.26f);

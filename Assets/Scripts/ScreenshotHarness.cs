@@ -549,10 +549,31 @@ namespace GoodEnoughCraft
             if (_app.Audio != null)
             {
                 _app.Audio.Unlock();
+                _app.Audio.PlayUiClick();
+                // No yield: ui_click is 0.07s and software-render
+                // frames exceed that; check voice same-frame.
+                // Output-path proof, not just counters (2026-12-15
+                // silent-audio regression): music source playing a
+                // named baked clip at non-zero volume, an SFX voice
+                // playing, exactly one enabled AudioListener.
+                int listeners = 0;
+                foreach (AudioListener l in
+                         FindObjectsByType<AudioListener>(
+                             FindObjectsSortMode.None))
+                    if (l.enabled && l.gameObject.activeInHierarchy)
+                        listeners++;
                 Debug.Log("GEC-AUDIO unlocked=" + _app.Audio.Unlocked +
                           " music=" + _app.Audio.MusicState +
                           " starts=" + _app.Audio.MusicStartCount +
-                          " sfxCalls=" + _app.Audio.SfxCallCount);
+                          " sfxCalls=" + _app.Audio.SfxCallCount +
+                          " musicPlaying=" + _app.Audio.MusicIsPlaying +
+                          " clip=" + _app.Audio.MusicClipName +
+                          " musicVol=" +
+                          _app.Audio.MusicVolumeApplied.ToString("F2") +
+                          " sfxVol=" +
+                          _app.Audio.SfxVolumeApplied.ToString("F2") +
+                          " voices=" + _app.Audio.ActiveVoiceCount +
+                          " listeners=" + listeners);
             }
             _app.Interactor.DebugSwing(0.5f);
             yield return null;

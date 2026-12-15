@@ -208,6 +208,70 @@ namespace GoodEnoughCraft.Tests
             Assert.AreEqual(0.60f, BlockInteractor.HeldBlockAlpha);
         }
 
+        // Regression 2026-12-15 (Wade: no sound at all): counters
+        // proved hooks fired, not audible output. Runtime
+        // AudioClip.Create/SetData is only partially supported on
+        // WebGL; clips must exist as baked Resources assets with
+        // non-silent sample data in the shipped format.
+        [Test]
+        public void BakedClipsExistAndAreAudible()
+        {
+            var keys = new System.Collections.Generic.List<string>();
+            foreach (string kind in new[]
+                     { "hit", "break", "place", "step" })
+            foreach (string family in AudioSynth.Families)
+                keys.Add(kind + "_" + family);
+            keys.Add("splash_earth");
+            keys.Add("ui_click_earth");
+            keys.Add("pop_earth");
+            foreach (string style in AudioSynth.MusicStyles)
+                keys.Add("music_" + style);
+            Assert.AreEqual(30, keys.Count);
+            foreach (string key in keys)
+            {
+                AudioClip clip =
+                    Resources.Load<AudioClip>("Audio/" + key);
+                Assert.IsNotNull(clip, "baked clip Audio/" + key);
+                Assert.Greater(clip.length, 0.03f, key + " length");
+                Assert.Greater(clip.samples, 100, key + " samples");
+                var data = new float[clip.samples * clip.channels];
+                Assert.IsTrue(clip.GetData(data, 0),
+                              key + " GetData");
+                double sumSq = 0;
+                float peak = 0f;
+                foreach (float s in data)
+                {
+                    sumSq += (double)s * s;
+                    peak = Mathf.Max(peak, Mathf.Abs(s));
+                }
+                double rms = System.Math.Sqrt(sumSq / data.Length);
+                Assert.Greater(rms, 0.005, key + " RMS audible");
+                Assert.Greater(peak, 0.05f, key + " peak audible");
+            }
+        }
+
+        [Test]
+        public void DefaultVolumesAudibleAndUnmuted()
+        {
+            var settings = new GameSettings();
+            Assert.Greater(settings.musicVolume, 0.1f);
+            Assert.Greater(settings.sfxVolume, 0.1f);
+            Assert.IsFalse(settings.musicMuted);
+            Assert.IsFalse(settings.sfxMuted);
+            Assert.AreEqual("meadow", settings.musicStyle);
+            // Every synth kind incl. splash/ui/pop has real RMS.
+            foreach (string kind in new[]
+                     { "splash", "ui_click", "pop" })
+            {
+                float[] a = AudioSynth.SfxSamples(kind, "earth");
+                double sumSq = 0;
+                foreach (float s in a) sumSq += (double)s * s;
+                Assert.Greater(
+                    System.Math.Sqrt(sumSq / a.Length), 0.01,
+                    kind + " RMS");
+            }
+        }
+
         [Test]
         public void JuiceCountersFireHeadless()
         {

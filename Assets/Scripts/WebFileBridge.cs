@@ -17,6 +17,10 @@ namespace GoodEnoughCraft
         [DllImport("__Internal")]
         private static extern void GEC_DownloadFile(string name, string base64);
         [DllImport("__Internal")] private static extern void GEC_PickImportFile();
+        [DllImport("__Internal")]
+        private static extern void GEC_InstallAudioUnlock();
+        [DllImport("__Internal")]
+        private static extern void GEC_ResumeAudio();
 #endif
 
         public static bool IsWebGl =>
@@ -44,6 +48,29 @@ namespace GoodEnoughCraft
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             GEC_PickImportFile();
+#endif
+        }
+
+        /// <summary>
+        /// WebGL: register JS gesture listeners that resume the
+        /// browser AudioContext synchronously inside real
+        /// touchend/click/keydown handlers (iOS Safari requires
+        /// this; a C# flag + Play() is not enough — Loop 5 gate
+        /// failure 2026-12-15). No-op off WebGL.
+        /// </summary>
+        public static void InstallAudioUnlock()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            GEC_InstallAudioUnlock();
+#endif
+        }
+
+        /// <summary>WebGL: resume AudioContext if not running
+        /// (suspended/interrupted). Cheap; safe every Play.</summary>
+        public static void ResumeAudio()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            GEC_ResumeAudio();
 #endif
         }
     }

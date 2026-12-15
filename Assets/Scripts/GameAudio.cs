@@ -2,15 +2,21 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Networking;
 
 namespace GoodEnoughCraft
 {
     /// <summary>
-    /// Loop 5 audio runtime: procedural SFX pool + music player.
-    /// Clips are synthesized lazily by AudioSynth (no assets) and
-    /// cached. Music starts only after the first user interaction
-    /// (WebGL/iOS autoplay policy). My Music loads user files
+    /// Loop 5 audio runtime: SFX pool + music player. Clips are
+    /// AudioSynth samples baked to WAV assets in Resources/Audio
+    /// (AudioBake): runtime AudioClip.Create/SetData is only
+    /// partially supported on WebGL and was silent in browser
+    /// (gate failure 2026-12-15). Synth fallback only if an asset
+    /// is missing. Music starts only after the first user
+    /// interaction (WebGL/iOS autoplay policy), and the browser
+    /// AudioContext is resumed inside real JS gesture handlers
+    /// (WebFileBridge.InstallAudioUnlock). My Music loads user files
     /// (mp3/ogg/wav) as a playlist on desktop/Android; on WebGL
     /// local paths cannot be read, so it falls back to Meadow
     /// Light and says so in MusicState (honest limitation).
@@ -23,6 +29,10 @@ namespace GoodEnoughCraft
 
         private readonly Dictionary<string, AudioClip> _clips =
             new Dictionary<string, AudioClip>();
+        // Synth-fallback clips we own and must Destroy; Resources
+        // clips are shared assets, never destroyed here.
+        private readonly HashSet<AudioClip> _ownedClips =
+            new HashSet<AudioClip>();
         private readonly AudioSource[] _voices = new AudioSource[SfxVoices];
         private int _voiceCursor;
         private AudioSource _music;
@@ -45,9 +55,27 @@ namespace GoodEnoughCraft
         public float MusicVolumeApplied =>
             _music != null ? _music.volume : -1f;
         public float SfxVolumeApplied { get; private set; } = -1f;
+        // Output-path diagnostics: source actually playing with
+        // a real clip (counters alone proved nothing, 2026-12-15).
+        public bool MusicIsPlaying =>
+            _music != null && _music.isPlaying && _music.clip != null;
+        public string MusicClipName =>
+            _music != null && _music.clip != null
+                ? _music.clip.name : "";
+        public int ActiveVoiceCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (AudioSource v in _voices)
+                    if (v != null && v.isPlaying) n++;
+                return n;
+            }
+        }
 
         public void Init()
         {
+            WebFileBridge.InstallAudioUnlock();
             for (int i = 0; i < SfxVoices; i++)
             {
                 var go = new GameObject("SfxVoice" + i);
@@ -66,9 +94,29 @@ namespace GoodEnoughCraft
 
         private void OnDestroy()
         {
-            foreach (AudioClip clip in _clips.Values)
+            foreach (AudioClip clip in _ownedClips)
                 if (clip != null) Destroy(clip);
             if (_customClip != null) Destroy(_customClip);
+        }
+
+        /// <summary>Baked WAV asset first (WebGL-supported decode
+        /// path); synth fallback only if asset missing.</summary>
+        private AudioClip LoadClip(string key,
+                                   System.Func<AudioClip> synth)
+        {
+            if (_clips.TryGetValue(key, out AudioClip clip))
+                return clip;
+            clip = Resources.Load<AudioClip>("Audio/" + key);
+            if (clip == null)
+            {
+                Debug.LogWarning("GameAudio: baked clip missing " +
+                                 "Audio/" + key +
+                                 ", synth fallback (silent on WebGL)");
+                clip = synth();
+                _ownedClips.Add(clip);
+            }
+            _clips[key] = clip;
+            return clip;
         }
 
         /// <summary>Apply volumes/mute/style live from Settings.</summary>
@@ -95,6 +143,7 @@ namespace GoodEnoughCraft
         /// policy); also called by UI clicks.</summary>
         public void Unlock()
         {
+            WebFileBridge.ResumeAudio();
             if (_unlocked) return;
             _unlocked = true;
             RefreshMusic();
@@ -102,9 +151,9 @@ namespace GoodEnoughCraft
 
         private void Update()
         {
-            if (!_unlocked &&
-                (Input.anyKeyDown || Input.touchCount > 0 ||
-                 Input.GetMouseButtonDown(0)))
+            // Input System only (activeInputHandler=1): legacy
+            // UnityEngine.Input polling here never fired.
+            if (!_unlocked && AnyInputPressed())
                 Unlock();
             // My Music playlist advance.
             if (_unlocked && _settings != null &&
@@ -118,11 +167,27 @@ namespace GoodEnoughCraft
             }
         }
 
+        private static bool AnyInputPressed()
+        {
+            Touchscreen touch = Touchscreen.current;
+            if (touch != null && touch.primaryTouch.press.isPressed)
+                return true;
+            Mouse mouse = Mouse.current;
+            if (mouse != null && mouse.leftButton.isPressed)
+                return true;
+            Keyboard keyboard = Keyboard.current;
+            return keyboard != null && keyboard.anyKey.isPressed;
+        }
+
         private void OnApplicationPause(bool paused)
         {
             if (_music == null) return;
             if (paused) _music.Pause();
-            else if (_unlocked && _music.clip != null) _music.UnPause();
+            else if (_unlocked && _music.clip != null)
+            {
+                WebFileBridge.ResumeAudio();
+                _music.UnPause();
+            }
         }
 
         private void RefreshMusic()
@@ -154,11 +219,9 @@ namespace GoodEnoughCraft
             if (style != "meadow" && style != "pines" && style != "shore")
                 style = "meadow";
             string key = "music_" + style;
-            if (!_clips.TryGetValue(key, out AudioClip clip))
-            {
-                clip = AudioSynth.MusicClip(style);
-                _clips[key] = clip;
-            }
+            AudioClip clip = LoadClip(key,
+                () => AudioSynth.MusicClip(style));
+            WebFileBridge.ResumeAudio();
             if (_music.clip != clip || !_music.isPlaying)
             {
                 _music.clip = clip;
@@ -257,12 +320,8 @@ namespace GoodEnoughCraft
         private AudioClip ClipFor(string kind, string family)
         {
             string key = kind + "_" + family;
-            if (!_clips.TryGetValue(key, out AudioClip clip))
-            {
-                clip = AudioSynth.SfxClip(kind, family);
-                _clips[key] = clip;
-            }
-            return clip;
+            return LoadClip(key,
+                () => AudioSynth.SfxClip(kind, family));
         }
 
         public void PlaySfx(string kind, string family = "earth",
@@ -278,6 +337,7 @@ namespace GoodEnoughCraft
             voice.volume = SfxVolumeApplied >= 0f
                 ? SfxVolumeApplied : 0.9f;
             voice.pitch = pitch;
+            WebFileBridge.ResumeAudio();
             voice.Play();
         }
 

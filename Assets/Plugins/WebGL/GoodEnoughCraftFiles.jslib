@@ -79,5 +79,31 @@ mergeInto(LibraryManager.library, {
       reader.readAsArrayBuffer(file);
     };
     input.click();
+  },
+  // Loop 5 audio fix (2026-12-15): browsers start the
+  // AudioContext suspended; iOS Safari only resumes it inside a
+  // real gesture handler (touchend/click/keydown), synchronously.
+  // Unity's context lives on WEBAudio in this JS scope. Keep the
+  // listeners installed: iOS can re-interrupt the context
+  // (backgrounding, calls) and the next gesture revives it.
+  GEC_InstallAudioUnlock: function () {
+    if (window.__gecAudioUnlockInstalled) return;
+    window.__gecAudioUnlockInstalled = true;
+    var resume = function () {
+      try {
+        if (typeof WEBAudio !== 'undefined' && WEBAudio.audioContext &&
+            WEBAudio.audioContext.state !== 'running') {
+          WEBAudio.audioContext.resume();
+        }
+      } catch (e) { /* never break input on audio errors */ }
+    };
+    ['touchend', 'click', 'keydown', 'pointerdown'].forEach(
+      function (type) {
+        document.addEventListener(type, resume, true);
+      });
+    window.__gecResumeAudio = resume;
+  },
+  GEC_ResumeAudio: function () {
+    if (window.__gecResumeAudio) window.__gecResumeAudio();
   }
 });

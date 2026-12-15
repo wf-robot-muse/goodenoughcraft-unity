@@ -26,6 +26,10 @@ namespace GoodEnoughCraft
         public PlayerController Player => _player;
         public BlockInteractor Interactor => _interactor;
         public TouchControls Touch => _touch;
+        public GameAudio Audio => _audio;
+        public JuiceFx Juice => _juice;
+        private GameAudio _audio;
+        private JuiceFx _juice;
         public string SessionLabel => _sessionProfile != null
             ? $"{_sessionProfile.name} / {_sessionWorld.name} / {_sessionSlot}"
             : "";
@@ -76,6 +80,12 @@ namespace GoodEnoughCraft
                 SelectedProfileId = Store.ListProfiles()[0].id;
             LoadSelectedSettings();
 
+            var audioGo = new GameObject("GameAudio");
+            audioGo.transform.SetParent(transform, false);
+            _audio = audioGo.AddComponent<GameAudio>();
+            _audio.Init();
+            _audio.ApplySettings(Settings);
+
             _ui = gameObject.AddComponent<ShellUi>();
             _ui.Init(this);
 
@@ -120,6 +130,13 @@ namespace GoodEnoughCraft
             RenderQuality.Apply(Settings, _sun);
             InputPoller.Settings = Settings;
             InputPoller.InvalidateCache();
+            if (_audio != null) _audio.ApplySettings(Settings);
+        }
+
+        /// <summary>Settings UI live-applies audio edits.</summary>
+        public void ApplyAudioSettings()
+        {
+            if (_audio != null) _audio.ApplySettings(Settings);
         }
 
         private float _settingsFlushAt = -1f;
@@ -274,6 +291,45 @@ namespace GoodEnoughCraft
             _interactor.SetSelectedSlot(data.Player.selectedSlot);
             _interactor.OnEdit = () => { _dirty = true; };
 
+            // Loop 5 juice + audio wiring.
+            var juiceGo = new GameObject("JuiceFx");
+            juiceGo.transform.SetParent(_sessionRoot.transform, false);
+            _juice = juiceGo.AddComponent<JuiceFx>();
+            _juice.Init();
+            _interactor.OnMineHit = (id, pos) =>
+            {
+                _audio.PlayBlockSfx("hit", id);
+                _juice.Burst(pos, id, 4, 1.6f);
+            };
+            _interactor.OnBlockBroken = (id, pos) =>
+            {
+                _audio.PlayBlockSfx("break", id);
+                _audio.PlayPop();
+                _juice.Burst(pos, id, 26, 3.0f);
+                _juice.PopOut(pos, id);
+            };
+            _interactor.OnBlockPlaced = (id, pos) =>
+            {
+                _audio.PlayBlockSfx("place", id);
+                _juice.PlaceSettle(pos, id);
+                _juice.Burst(pos, id, 5, 1.2f);
+            };
+            _player.OnLanded = fallSpeed =>
+            {
+                _audio.PlaySfx("step", "earth",
+                               Mathf.Clamp(0.8f + fallSpeed * 0.02f,
+                                           0.8f, 1.2f));
+                _juice.Burst(_player.transform.position +
+                             Vector3.up * 0.1f, Blocks.Dirt, 8, 1.4f);
+            };
+            _player.OnSplash = () =>
+            {
+                _audio.PlaySplash();
+                _juice.Splash(_player.transform.position +
+                              Vector3.up * 0.3f);
+            };
+            _player.OnStep = id => _audio.PlayStep(id);
+
             var hudGo = new GameObject("Hud");
             hudGo.transform.SetParent(_sessionRoot.transform, false);
             _hud = hudGo.AddComponent<GrayboxHud>();
@@ -287,6 +343,7 @@ namespace GoodEnoughCraft
             _touch.MineProgressProvider = () =>
                 _interactor != null ? _interactor.MineProgress : 0f;
 
+            if (_ui != null) _ui.FlashFade();
             _timeOfDay = data.Player.timeOfDay;
             _autosaveTimer = 30f;
             _dirty = false;
@@ -330,6 +387,14 @@ namespace GoodEnoughCraft
             ApplyDayNight();
         }
 
+        /// <summary>Screenshot harness: deterministic target pad
+        /// (persisted harness edits can hole the spawn terrain,
+        /// leaving the dig/place ray with no target).</summary>
+        public void DebugSetBlock(int x, int y, int z, byte id)
+        {
+            if (_world != null) _world.SetBlockAndRemesh(x, y, z, id);
+        }
+
         /// <summary>Screenshot harness: arbitrary time of day.</summary>
         public void PrepareShotTime(float timeOfDay, bool flashlight)
         {
@@ -360,6 +425,7 @@ namespace GoodEnoughCraft
             _interactor = null;
             _hud = null;
             _touch = null;
+            _juice = null;
             TouchState.Reset();
         }
 
@@ -380,6 +446,7 @@ namespace GoodEnoughCraft
         {
             if (_state != State.Playing) return;
             _state = State.Paused;
+            if (_ui != null) _ui.FlashFade();
             SaveSession(showToast: false);
             SetControlEnabled(false);
             if (_hud != null) _hud.HudEnabled = false;
@@ -398,6 +465,7 @@ namespace GoodEnoughCraft
         public void QuitToTitle()
         {
             SaveSession(showToast: false);
+            if (_ui != null) _ui.FlashFade();
             _state = State.Title;
             DestroySession();
             _sessionProfile = null;

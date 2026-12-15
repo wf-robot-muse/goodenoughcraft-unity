@@ -107,14 +107,16 @@ namespace GoodEnoughCraft
     }
 
     /// <summary>
-    /// Per-profile settings. Audio fields are stored/wired now; actual
-    /// sound/music playback arrives in Loop 5.
+    /// Per-profile settings. Audio playback wired in Loop 5
+    /// (procedural synthesis, GameAudio).
     /// </summary>
     [Serializable]
     public sealed class GameSettings
     {
         public float musicVolume = 0.7f;
         public float sfxVolume = 0.9f;
+        public bool musicMuted;
+        public bool sfxMuted;
         public string musicStyle = "meadow"; // meadow|pines|shore|custom|off
         public List<string> musicFiles = new List<string>();
         public string syncFolder = "";

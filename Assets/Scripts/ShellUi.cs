@@ -44,6 +44,11 @@ namespace GoodEnoughCraft
         private GameObject _oskRoot;
         private Text _lastPadLabel;
         private GameObject _lastSelected;
+        // Loop 5 transitions: screen fade-in + full fade overlay.
+        private Image _fadeOverlay;
+        private float _fadeFlash; // 0..1 progress, -1 idle
+        private float _screenFade;
+        private float _heldFade = -1f; // harness screenshot hold
 
         // Project is Gamma colour space: authored values display
         // as-is. (Verified by screenshot pixel check — converting
@@ -96,7 +101,35 @@ namespace GoodEnoughCraft
             BuildDialog(canvasGo.transform);
             BuildToast(canvasGo.transform);
             BuildOsk(canvasGo.transform);
+            // Fade overlay last = on top; never blocks raycasts
+            // (transitions must not eat input — regression rule).
+            var fadeGo = new GameObject("FadeOverlay");
+            fadeGo.transform.SetParent(canvasGo.transform, false);
+            Stretch(fadeGo.AddComponent<RectTransform>());
+            _fadeOverlay = fadeGo.AddComponent<Image>();
+            _fadeOverlay.color = new Color(0f, 0f, 0f, 0f);
+            _fadeOverlay.raycastTarget = false;
+            _fadeFlash = -1f;
         }
+
+        /// <summary>Loop 5 transition: brief fade through black
+        /// on play/pause/quit. Non-blocking, action is immediate.</summary>
+        public void FlashFade()
+        {
+            _fadeFlash = 0f;
+        }
+
+        /// <summary>Harness: hold the fade at an alpha for a shot.</summary>
+        public void DebugHoldFade(float alpha)
+        {
+            _heldFade = alpha;
+            if (_fadeOverlay != null)
+                _fadeOverlay.color = new Color(0f, 0f, 0f,
+                    Mathf.Max(0f, alpha));
+        }
+
+        public float FadeAlpha =>
+            _fadeOverlay != null ? _fadeOverlay.color.a : -1f;
 
         /// <summary>Form factor by short side (fix round 4, Wade:
         /// formatting must match ALL platforms accordingly, not
@@ -245,7 +278,16 @@ namespace GoodEnoughCraft
             label.resizeTextForBestFit = true;
             label.resizeTextMinSize = 13;
             label.resizeTextMaxSize = label.fontSize;
-            if (onClick != null) button.onClick.AddListener(() => onClick());
+            go.AddComponent<ButtonFx>(); // Loop 5 press punch
+            if (onClick != null) button.onClick.AddListener(() =>
+            {
+                if (_app != null && _app.Audio != null)
+                {
+                    _app.Audio.Unlock();
+                    _app.Audio.PlayUiClick();
+                }
+                onClick();
+            });
             return button;
         }
 
@@ -624,6 +666,12 @@ namespace GoodEnoughCraft
             }
             SetModalState();
             FocusFirst(_screens[screen]);
+            // Loop 5: screen fade-in (alpha only; interactable
+            // state is SetModalState's, untouched by the fade).
+            _screenFade = 0f;
+            CanvasGroup group = _screens[screen]
+                .GetComponent<CanvasGroup>();
+            if (group != null) group.alpha = 0f;
         }
 
         public void HideAll() => Show(Screen.None);
@@ -938,7 +986,7 @@ namespace GoodEnoughCraft
                 case "controls":
                     return $"Left-handed: {OnOff(s.leftHanded)} · Auto-jump: {OnOff(s.AutoJumpEffective(TouchState.TouchDefaultForAutoJump))} · Sensitivity {s.mouseSensitivity:0.00}";
                 case "audio":
-                    return $"Music: {s.musicStyle} · Music {Pct(s.musicVolume)} · Effects {Pct(s.sfxVolume)}";
+                    return $"Music: {AudioSynth.StyleLabel(s.musicStyle)} · Music {Pct(s.musicVolume)} · Effects {Pct(s.sfxVolume)}";
                 case "gameplay":
                     return $"Day/night: {OnOff(s.dayNightCycle)} · Graphics: {s.graphicsQuality} · Shadows: {OnOff(s.shadowsEnabled)}";
                 case "profile":
@@ -1061,13 +1109,36 @@ namespace GoodEnoughCraft
 
                 case "audio":
                     Label(page,
-                        "Volumes and music choice are saved now; sound and " +
-                        "music playback arrive in Loop 5.", 16,
-                        TextAnchor.MiddleLeft, DimColor);
+                        _app.Audio != null
+                            ? "Now: " + _app.Audio.MusicState
+                            : "Music starts after your first tap or click.",
+                        16, TextAnchor.MiddleLeft, DimColor);
                     MakeSlider(page, "Music volume", s.musicVolume, 0f, 1f,
-                        v => { s.musicVolume = v; _app.SaveSettings(); });
+                        v =>
+                        {
+                            s.musicVolume = v;
+                            _app.SaveSettings();
+                            _app.ApplyAudioSettings();
+                        });
+                    MakeToggle(page, "Mute music", s.musicMuted, v =>
+                    {
+                        s.musicMuted = v;
+                        _app.SaveSettings();
+                        _app.ApplyAudioSettings();
+                    });
                     MakeSlider(page, "Sound effects volume", s.sfxVolume, 0f, 1f,
-                        v => { s.sfxVolume = v; _app.SaveSettings(); });
+                        v =>
+                        {
+                            s.sfxVolume = v;
+                            _app.SaveSettings();
+                            _app.ApplyAudioSettings();
+                        });
+                    MakeToggle(page, "Mute sound effects", s.sfxMuted, v =>
+                    {
+                        s.sfxMuted = v;
+                        _app.SaveSettings();
+                        _app.ApplyAudioSettings();
+                    });
                     Label(page, "Music style", 20, TextAnchor.MiddleLeft,
                           TextColor, true);
                     GameObject styleRow = Row(page);
@@ -1076,15 +1147,22 @@ namespace GoodEnoughCraft
                     {
                         string captured = style;
                         MakeButton(styleRow.transform,
-                            (s.musicStyle == style ? "● " : "") + style, () =>
+                            (s.musicStyle == style ? "● " : "") +
+                            AudioSynth.StyleLabel(style), () =>
                             {
                                 s.musicStyle = captured;
                                 _app.SaveSettings();
+                                _app.ApplyAudioSettings();
                                 Show(Screen.Settings);
                             }, 16, 56, accent: s.musicStyle == style);
                     }
                     Label(page, "My Music files (mp3/ogg/wav paths)", 20,
                           TextAnchor.MiddleLeft, TextColor, true);
+                    Label(page,
+                        "Files play in order as a playlist on desktop " +
+                        "and Android. The web build cannot read local " +
+                        "files, so Meadow Light plays there instead.",
+                        16, TextAnchor.MiddleLeft, DimColor);
                     for (int i = 0; i < s.musicFiles.Count; i++)
                     {
                         int captured = i;
@@ -1094,6 +1172,7 @@ namespace GoodEnoughCraft
                         {
                             s.musicFiles.RemoveAt(captured);
                             _app.SaveSettings();
+                            _app.ApplyAudioSettings();
                             Show(Screen.Settings);
                         }, 16, 44);
                     }
@@ -1108,6 +1187,7 @@ namespace GoodEnoughCraft
                             s.musicFiles.Add(path);
                             s.musicStyle = "custom";
                             _app.SaveSettings();
+                            _app.ApplyAudioSettings();
                             Show(Screen.Settings);
                         }
                     }, 18, 52);
@@ -1446,6 +1526,27 @@ namespace GoodEnoughCraft
 
         private void Update()
         {
+            // Loop 5 transitions.
+            if (_heldFade < 0f)
+            {
+                if (_screenFade < 1f && Current != Screen.None)
+                {
+                    _screenFade = Mathf.Min(1f,
+                        _screenFade + Time.deltaTime / 0.18f);
+                    CanvasGroup group = _screens[Current]
+                        .GetComponent<CanvasGroup>();
+                    if (group != null) group.alpha = _screenFade;
+                }
+                if (_fadeFlash >= 0f && _fadeOverlay != null)
+                {
+                    _fadeFlash += Time.deltaTime / 0.35f;
+                    float a = _fadeFlash >= 1f ? 0f
+                        : Mathf.Sin(Mathf.Clamp01(_fadeFlash) *
+                                    Mathf.PI) * 0.85f;
+                    _fadeOverlay.color = new Color(0f, 0f, 0f, a);
+                    if (_fadeFlash >= 1f) _fadeFlash = -1f;
+                }
+            }
             if (UnityEngine.Screen.width != _lastScreenSize.x ||
                 UnityEngine.Screen.height != _lastScreenSize.y)
             {

@@ -34,6 +34,19 @@ namespace GoodEnoughCraft
         public float TargetPitch => _targetPitch;
         public float Pitch => _pitch;
         public bool InWaterNow => InWater();
+        public float HorizontalSpeed =>
+            new Vector2(_velocity.x, _velocity.z).magnitude;
+        public bool Grounded =>
+            _controller != null && _controller.isGrounded;
+        // Loop 5 juice/audio hooks.
+        public System.Action<float> OnLanded; // fall speed m/s
+        public System.Action OnSplash;
+        public System.Action<byte> OnStep; // block id underfoot
+        private bool _wasGrounded = true;
+        private bool _wasInWater;
+        private float _stepDistance;
+        private Vector3 _lastStepPos;
+        private float _landDip;
 
         private CharacterController _controller;
         private VoxelWorld _world;
@@ -378,6 +391,42 @@ namespace GoodEnoughCraft
                 ? 82f : 75f;
             Eye.fieldOfView = Mathf.Lerp(Eye.fieldOfView, targetFov,
                                          1f - Mathf.Exp(-8f * dt));
+
+            // Loop 5 feedback: landing dip + thud, splash on water
+            // entry, footsteps by distance travelled grounded.
+            bool groundedNow = _controller.isGrounded;
+            if (groundedNow && !_wasGrounded && !Flying &&
+                _verticalVelocity < -3f)
+            {
+                _landDip = Mathf.Clamp(-_verticalVelocity * 0.012f,
+                                       0.03f, 0.16f);
+                OnLanded?.Invoke(-_verticalVelocity);
+            }
+            _wasGrounded = groundedNow;
+            bool inWaterNow = InWater();
+            if (inWaterNow && !_wasInWater && !Flying)
+                OnSplash?.Invoke();
+            _wasInWater = inWaterNow;
+            if (groundedNow && !Flying && !inWaterNow)
+            {
+                _stepDistance += Vector3.Distance(
+                    new Vector3(transform.position.x, 0f,
+                                transform.position.z),
+                    new Vector3(_lastStepPos.x, 0f, _lastStepPos.z));
+                if (_stepDistance >= 2.3f)
+                {
+                    _stepDistance = 0f;
+                    int bx = Mathf.FloorToInt(transform.position.x);
+                    int by = Mathf.FloorToInt(transform.position.y - 0.4f);
+                    int bz = Mathf.FloorToInt(transform.position.z);
+                    OnStep?.Invoke(_world.GetBlock(bx, by, bz));
+                }
+            }
+            _lastStepPos = transform.position;
+            _landDip = Mathf.Lerp(_landDip, 0f,
+                                  1f - Mathf.Exp(-9f * dt));
+            Eye.transform.localPosition =
+                new Vector3(0f, EyeHeight - _landDip, 0f);
 
             if (transform.position.y < -8f) Respawn();
             if (FlashlightOn) UpdateFlashlightGlobals();

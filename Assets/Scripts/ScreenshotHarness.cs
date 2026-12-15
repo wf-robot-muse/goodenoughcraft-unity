@@ -58,12 +58,13 @@ namespace GoodEnoughCraft
         /// buttons also get a full click in the main flow.</summary>
         private void AuditButtons(string screenName)
         {
-            int count = 0;
+            int count = 0, fxCount = 0;
             foreach (Button button in
                      FindObjectsByType<Button>(FindObjectsSortMode.None))
             {
                 if (!button.gameObject.activeInHierarchy ||
                     !button.interactable) continue;
+                if (button.GetComponent<ButtonFx>() != null) fxCount++;
                 Text label = button.GetComponentInChildren<Text>();
                 string name = label != null
                     ? label.text.Replace("\n", " / ") : "(unlabeled)";
@@ -81,7 +82,8 @@ namespace GoodEnoughCraft
                           $"heightPx={pxH:F0} widthPx={pxW:F0}");
                 count++;
             }
-            Debug.Log($"GEC-BUTTON-AUDIT {screenName} count={count}");
+            Debug.Log($"GEC-BUTTON-AUDIT {screenName} count={count} " +
+                      $"pressFx={fxCount}");
         }
 
         /// <summary>Selection audit (fix round 3: all buttons AND
@@ -437,7 +439,7 @@ namespace GoodEnoughCraft
                      { "pause", "jump", "down" })
             {
                 int pauseBefore = TouchState.PausePressCount;
-                for (int i = 0; i < 30; i++)
+                for (int i = 0; i < 60; i++)
                 {
                     Send(S(31, TouchSamplePhase.Began, Btn(btnName)));
                     yield return null;
@@ -542,6 +544,47 @@ namespace GoodEnoughCraft
             _app.PrepareShotView(night: false, flashlight: false);
             _app.Interactor.SetSelectedSlot(0);
             yield return Shot("game-noon");
+            // Loop 5 juice/audio proof (headless cannot hear:
+            // counters + state logs; swing/particles visual).
+            if (_app.Audio != null)
+            {
+                _app.Audio.Unlock();
+                Debug.Log("GEC-AUDIO unlocked=" + _app.Audio.Unlocked +
+                          " music=" + _app.Audio.MusicState +
+                          " starts=" + _app.Audio.MusicStartCount +
+                          " sfxCalls=" + _app.Audio.SfxCallCount);
+            }
+            _app.Interactor.DebugSwing(0.5f);
+            yield return null;
+            Debug.Log("GEC-JUICE swingPhase=" +
+                      _app.Interactor.SwingPhase.ToString("F2") +
+                      " heldAlpha=" +
+                      _app.Interactor.HeldBlockMaterialAlpha);
+            yield return Shot("game-swing");
+            _app.Interactor.DebugSwing(-1f);
+            if (_app.Juice != null && _app.Player != null)
+            {
+                Vector3 burstPos = _app.Player.Eye.transform.position +
+                    _app.Player.Eye.transform.forward * 2.5f;
+                _app.Juice.DebugFreeze = true;
+                _app.Juice.Burst(burstPos, Blocks.Grass, 40, 3.0f, 8f);
+                _app.Juice.PopOut(burstPos, Blocks.Stone);
+                _app.Juice.PlaceSettle(burstPos + Vector3.right,
+                                       Blocks.Planks);
+                yield return null;
+                yield return null;
+                Debug.Log("GEC-JUICE bursts=" + _app.Juice.BurstCount +
+                          " emitted=" + _app.Juice.ParticlesEmitted +
+                          " active=" + _app.Juice.ActiveParticles +
+                          " pops=" + _app.Juice.PopCount +
+                          " settles=" + _app.Juice.SettleCount);
+                yield return Shot("game-particles");
+                _app.Juice.DebugFreeze = false;
+            }
+            _app.Ui.DebugHoldFade(0.55f);
+            yield return Shot("game-transition");
+            _app.Ui.DebugHoldFade(-1f);
+            _app.Ui.FlashFade();
             yield return TouchProof();
             _app.PrepareShotView(night: false, flashlight: false);
             _app.Interactor.SetSelectedSlot(0);
@@ -584,10 +627,104 @@ namespace GoodEnoughCraft
             // cube — fix round 3 weird-highlighting item).
             _app.PrepareShotView(night: false, flashlight: false);
             yield return new WaitForSecondsRealtime(1f);
+            // Aim at the ground close-in so tap-place / hold-mine
+            // have a deterministic target (centre ray at the
+            // scenic view can land on water/air after TouchProof
+            // edits, which proved nothing about the hooks).
+            if (_app.Player != null)
+            {
+                int surf = TerrainGenerator.SurfaceHeight(
+                    TerrainGenerator.SpawnX, TerrainGenerator.SpawnZ);
+                for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -4; dz <= -2; dz++)
+                {
+                    _app.DebugSetBlock(
+                        TerrainGenerator.SpawnX + dx, surf,
+                        TerrainGenerator.SpawnZ + dz, Blocks.Grass);
+                    _app.DebugSetBlock(
+                        TerrainGenerator.SpawnX + dx, surf + 1,
+                        TerrainGenerator.SpawnZ + dz, Blocks.Air);
+                }
+                _app.Player.RestoreState(
+                    new Vector3(TerrainGenerator.SpawnX + 0.5f,
+                                surf + 3f,
+                                TerrainGenerator.SpawnZ + 0.5f),
+                    180f, 55f, true, false);
+                yield return null;
+                yield return null;
+                Debug.Log("GEC-TARGET hit=" +
+                          _app.Interactor.CurrentHit.Hit +
+                          " id=" + _app.Interactor.CurrentHit.Id +
+                          " block=" + _app.Interactor.CurrentHit.Block);
+            }
             if (_app.Touch != null)
             {
                 var centre = new Vector2(Screen.width * 0.5f,
                                          Screen.height * 0.5f);
+                int sfxBeforeMine = _app.Audio != null
+                    ? _app.Audio.SfxCallCount : -1;
+                int burstsBeforeMine = _app.Juice != null
+                    ? _app.Juice.BurstCount : -1;
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(12, TouchSamplePhase.Began,
+                                            centre) },
+                    Screen.width, Screen.height);
+                for (int i = 0; i < 60; i++)
+                {
+                    _app.Touch.SimulateTouches(
+                        new[] { new TouchSample(12,
+                            TouchSamplePhase.Stationary, centre) },
+                        Screen.width, Screen.height);
+                    yield return null;
+                }
+                Debug.Log("GEC-MINE mining=" + TouchState.Mining +
+                          " progress=" +
+                          _app.Interactor.MineProgress.ToString("F2") +
+                          " sfxCalls=" +
+                          (_app.Audio != null
+                              ? _app.Audio.SfxCallCount : -1) +
+                          " lastSfx=" +
+                          (_app.Audio != null
+                              ? _app.Audio.LastSfx : "none") +
+                          " sfxDelta=" +
+                          ((_app.Audio != null
+                              ? _app.Audio.SfxCallCount : -1) -
+                           sfxBeforeMine) +
+                          " burstDelta=" +
+                          ((_app.Juice != null
+                              ? _app.Juice.BurstCount : -1) -
+                           burstsBeforeMine));
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(12, TouchSamplePhase.Ended,
+                                            centre) },
+                    Screen.width, Screen.height);
+                yield return null;
+                // Re-aim steeply at the pad top face so the tap
+                // places into the cleared cell above it.
+                if (_app.Player != null)
+                {
+                    int surf2 = TerrainGenerator.SurfaceHeight(
+                        TerrainGenerator.SpawnX,
+                        TerrainGenerator.SpawnZ);
+                    _app.Player.RestoreState(
+                        new Vector3(TerrainGenerator.SpawnX + 0.5f,
+                                    surf2 + 4f,
+                                    TerrainGenerator.SpawnZ + 0.5f),
+                        180f, 70f, true, false);
+                    yield return null;
+                    yield return null;
+                    Debug.Log("GEC-TARGET2 hit=" +
+                              _app.Interactor.CurrentHit.Hit +
+                              " id=" + _app.Interactor.CurrentHit.Id +
+                              " block=" +
+                              _app.Interactor.CurrentHit.Block +
+                              " normal=" +
+                              _app.Interactor.CurrentHit.Normal);
+                }
+                int sfxBeforePlace = _app.Audio != null
+                    ? _app.Audio.SfxCallCount : -1;
+                int settlesBefore = _app.Juice != null
+                    ? _app.Juice.SettleCount : -1;
                 _app.Touch.SimulateTouches(
                     new[] { new TouchSample(11, TouchSamplePhase.Began,
                                             centre) },
@@ -599,23 +736,22 @@ namespace GoodEnoughCraft
                     Screen.width, Screen.height);
                 yield return new WaitForSecondsRealtime(0.5f);
                 Debug.Log("GEC-PLACE tap placed, selected=" +
-                          _app.Interactor.SelectedBlock);
+                          _app.Interactor.SelectedBlock +
+                          " sfxCalls=" +
+                          (_app.Audio != null
+                              ? _app.Audio.SfxCallCount : -1) +
+                          " lastSfx=" +
+                          (_app.Audio != null
+                              ? _app.Audio.LastSfx : "none") +
+                          " sfxDelta=" +
+                          ((_app.Audio != null
+                              ? _app.Audio.SfxCallCount : -1) -
+                           sfxBeforePlace) +
+                          " settleDelta=" +
+                          ((_app.Juice != null
+                              ? _app.Juice.SettleCount : -1) -
+                           settlesBefore));
                 yield return Shot("game-placed");
-                _app.Touch.SimulateTouches(
-                    new[] { new TouchSample(12, TouchSamplePhase.Began,
-                                            centre) },
-                    Screen.width, Screen.height);
-                for (int i = 0; i < 30; i++)
-                {
-                    _app.Touch.SimulateTouches(
-                        new[] { new TouchSample(12,
-                            TouchSamplePhase.Stationary, centre) },
-                        Screen.width, Screen.height);
-                    yield return null;
-                }
-                Debug.Log("GEC-MINE mining=" + TouchState.Mining +
-                          " progress=" +
-                          _app.Interactor.MineProgress.ToString("F2"));
                 yield return Shot("game-mining");
                 _app.Touch.SimulateTouches(
                     new[] { new TouchSample(12, TouchSamplePhase.Ended,

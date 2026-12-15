@@ -1,0 +1,302 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace GoodEnoughCraft
+{
+    /// <summary>
+    /// Loop 5 audio runtime: procedural SFX pool + music player.
+    /// Clips are synthesized lazily by AudioSynth (no assets) and
+    /// cached. Music starts only after the first user interaction
+    /// (WebGL/iOS autoplay policy). My Music loads user files
+    /// (mp3/ogg/wav) as a playlist on desktop/Android; on WebGL
+    /// local paths cannot be read, so it falls back to Meadow
+    /// Light and says so in MusicState (honest limitation).
+    /// Play calls are counted even headless/muted so the harness
+    /// can prove hooks fire without hearing anything.
+    /// </summary>
+    public sealed class GameAudio : MonoBehaviour
+    {
+        private const int SfxVoices = 12;
+
+        private readonly Dictionary<string, AudioClip> _clips =
+            new Dictionary<string, AudioClip>();
+        private readonly AudioSource[] _voices = new AudioSource[SfxVoices];
+        private int _voiceCursor;
+        private AudioSource _music;
+        private GameSettings _settings;
+        private bool _unlocked;
+        private string _appliedStyle = "";
+        private string _appliedFilesKey = "";
+        private int _customIndex;
+        private bool _customLoading;
+        private AudioClip _customClip;
+        private readonly System.Random _pitchRng =
+            new System.Random(20261215);
+
+        // Harness/test diagnostics (headless cannot hear).
+        public int SfxCallCount { get; private set; }
+        public string LastSfx { get; private set; } = "";
+        public int MusicStartCount { get; private set; }
+        public bool Unlocked => _unlocked;
+        public string MusicState { get; private set; } = "not started";
+        public float MusicVolumeApplied =>
+            _music != null ? _music.volume : -1f;
+        public float SfxVolumeApplied { get; private set; } = -1f;
+
+        public void Init()
+        {
+            for (int i = 0; i < SfxVoices; i++)
+            {
+                var go = new GameObject("SfxVoice" + i);
+                go.transform.SetParent(transform, false);
+                _voices[i] = go.AddComponent<AudioSource>();
+                _voices[i].playOnAwake = false;
+                _voices[i].spatialBlend = 0f;
+            }
+            var musicGo = new GameObject("Music");
+            musicGo.transform.SetParent(transform, false);
+            _music = musicGo.AddComponent<AudioSource>();
+            _music.playOnAwake = false;
+            _music.spatialBlend = 0f;
+            _music.loop = true;
+        }
+
+        private void OnDestroy()
+        {
+            foreach (AudioClip clip in _clips.Values)
+                if (clip != null) Destroy(clip);
+            if (_customClip != null) Destroy(_customClip);
+        }
+
+        /// <summary>Apply volumes/mute/style live from Settings.</summary>
+        public void ApplySettings(GameSettings settings)
+        {
+            _settings = settings;
+            if (_music == null) return;
+            _music.volume = settings.musicMuted
+                ? 0f : Mathf.Clamp01(settings.musicVolume) * 0.9f;
+            SfxVolumeApplied = settings.sfxMuted
+                ? 0f : Mathf.Clamp01(settings.sfxVolume);
+            string filesKey = string.Join("|", settings.musicFiles);
+            if (settings.musicStyle != _appliedStyle ||
+                filesKey != _appliedFilesKey)
+            {
+                _appliedStyle = settings.musicStyle;
+                _appliedFilesKey = filesKey;
+                _customIndex = 0;
+                RefreshMusic();
+            }
+        }
+
+        /// <summary>First interaction unlocks audio (autoplay
+        /// policy); also called by UI clicks.</summary>
+        public void Unlock()
+        {
+            if (_unlocked) return;
+            _unlocked = true;
+            RefreshMusic();
+        }
+
+        private void Update()
+        {
+            if (!_unlocked &&
+                (Input.anyKeyDown || Input.touchCount > 0 ||
+                 Input.GetMouseButtonDown(0)))
+                Unlock();
+            // My Music playlist advance.
+            if (_unlocked && _settings != null &&
+                _settings.musicStyle == "custom" && !_customLoading &&
+                _music != null && _music.clip != null &&
+                !_music.isPlaying && _customClip != null &&
+                _music.time >= _music.clip.length - 0.05f)
+            {
+                _customIndex++;
+                LoadCustom();
+            }
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (_music == null) return;
+            if (paused) _music.Pause();
+            else if (_unlocked && _music.clip != null) _music.UnPause();
+        }
+
+        private void RefreshMusic()
+        {
+            if (_music == null || _settings == null) return;
+            if (!_unlocked)
+            {
+                MusicState = "waiting for first interaction";
+                return;
+            }
+            switch (_settings.musicStyle)
+            {
+                case "off":
+                    _music.Stop();
+                    _music.clip = null;
+                    MusicState = "off";
+                    break;
+                case "custom":
+                    LoadCustom();
+                    break;
+                default:
+                    PlayBuiltin(_settings.musicStyle);
+                    break;
+            }
+        }
+
+        private void PlayBuiltin(string style)
+        {
+            if (style != "meadow" && style != "pines" && style != "shore")
+                style = "meadow";
+            string key = "music_" + style;
+            if (!_clips.TryGetValue(key, out AudioClip clip))
+            {
+                clip = AudioSynth.MusicClip(style);
+                _clips[key] = clip;
+            }
+            if (_music.clip != clip || !_music.isPlaying)
+            {
+                _music.clip = clip;
+                _music.loop = true;
+                _music.Play();
+                MusicStartCount++;
+            }
+            MusicState = AudioSynth.StyleLabel(style) + " playing";
+        }
+
+        private void LoadCustom()
+        {
+            if (_customLoading) return;
+            List<string> files = _settings.musicFiles;
+            if (files == null || files.Count == 0)
+            {
+                // Godot parity: built-in plays until files chosen.
+                PlayBuiltin("meadow");
+                MusicState = "My Music: no files chosen, " +
+                             "Meadow Light playing";
+                return;
+            }
+            if (Application.platform == RuntimePlatform.WebGLPlayer)
+            {
+                PlayBuiltin("meadow");
+                MusicState = "My Music files can't be read in the " +
+                             "web build; Meadow Light playing";
+                return;
+            }
+            StartCoroutine(LoadCustomRoutine());
+        }
+
+        private IEnumerator LoadCustomRoutine()
+        {
+            _customLoading = true;
+            List<string> files = _settings.musicFiles;
+            for (int attempt = 0; attempt < files.Count; attempt++)
+            {
+                string path = files[_customIndex % files.Count];
+                AudioType type = AudioTypeFor(path);
+                if (type == AudioType.UNKNOWN || !File.Exists(path))
+                {
+                    _customIndex++;
+                    continue;
+                }
+                string url = "file://" + path.Replace("\\", "/");
+                using (UnityWebRequest req =
+                       UnityWebRequestMultimedia.GetAudioClip(url, type))
+                {
+                    yield return req.SendWebRequest();
+                    if (req.result != UnityWebRequest.Result.Success)
+                    {
+                        _customIndex++;
+                        continue;
+                    }
+                    AudioClip clip =
+                        DownloadHandlerAudioClip.GetContent(req);
+                    if (clip == null || clip.length <= 0f)
+                    {
+                        _customIndex++;
+                        continue;
+                    }
+                    if (_customClip != null) Destroy(_customClip);
+                    _customClip = clip;
+                    _music.clip = clip;
+                    _music.loop = files.Count == 1;
+                    _music.Play();
+                    MusicStartCount++;
+                    MusicState = "My Music: " +
+                                 Path.GetFileName(path);
+                    _customLoading = false;
+                    yield break;
+                }
+            }
+            _customLoading = false;
+            PlayBuiltin("meadow");
+            MusicState = "My Music files could not be loaded; " +
+                         "Meadow Light playing";
+        }
+
+        public static AudioType AudioTypeFor(string path)
+        {
+            string ext = Path.GetExtension(path ?? "")
+                             .ToLowerInvariant();
+            switch (ext)
+            {
+                case ".mp3": return AudioType.MPEG;
+                case ".ogg": return AudioType.OGGVORBIS;
+                case ".wav": return AudioType.WAV;
+                default: return AudioType.UNKNOWN;
+            }
+        }
+
+        // ---------------------------------------------------------- sfx
+
+        private AudioClip ClipFor(string kind, string family)
+        {
+            string key = kind + "_" + family;
+            if (!_clips.TryGetValue(key, out AudioClip clip))
+            {
+                clip = AudioSynth.SfxClip(kind, family);
+                _clips[key] = clip;
+            }
+            return clip;
+        }
+
+        public void PlaySfx(string kind, string family = "earth",
+                            float pitch = 1f)
+        {
+            SfxCallCount++;
+            LastSfx = kind + "_" + family;
+            if (!Application.isPlaying || _voices[0] == null) return;
+            if (_settings != null && _settings.sfxMuted) return;
+            AudioSource voice = _voices[_voiceCursor];
+            _voiceCursor = (_voiceCursor + 1) % SfxVoices;
+            voice.clip = ClipFor(kind, family);
+            voice.volume = SfxVolumeApplied >= 0f
+                ? SfxVolumeApplied : 0.9f;
+            voice.pitch = pitch;
+            voice.Play();
+        }
+
+        private float PitchJitter(float amount) =>
+            1f + (float)(_pitchRng.NextDouble() * 2.0 - 1.0) * amount;
+
+        /// <summary>Per-material block sound (Godot parity).</summary>
+        public void PlayBlockSfx(string kind, byte blockId) =>
+            PlaySfx(kind, Blocks.MaterialFamily(blockId),
+                    PitchJitter(0.06f));
+
+        public void PlayUiClick() => PlaySfx("ui_click", "earth",
+                                             PitchJitter(0.03f));
+        public void PlaySplash() => PlaySfx("splash", "earth",
+                                            PitchJitter(0.08f));
+        public void PlayPop() => PlaySfx("pop", "earth",
+                                         PitchJitter(0.06f));
+        public void PlayStep(byte blockId) =>
+            PlaySfx("step", Blocks.MaterialFamily(blockId),
+                    PitchJitter(0.1f));
+    }
+}

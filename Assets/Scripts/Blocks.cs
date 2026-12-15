@@ -171,6 +171,24 @@ namespace GoodEnoughCraft
             }
         }
 
+        /// <summary>Sound/feel family per block (Godot parity,
+        /// blocks.gd MATERIAL_FAMILIES): Minecraft gives each
+        /// material its own hit/break/place sounds.</summary>
+        public static string MaterialFamily(byte id)
+        {
+            switch (id)
+            {
+                case Sand: return "sand";
+                case Stone: case Cobble: case Brick:
+                case CoalOre: case IronOre: case GoldOre:
+                    return "stone";
+                case Log: case Planks: return "wood";
+                case Leaves: case Cactus: return "plant";
+                case Glass: return "glass";
+                default: return "earth"; // grass/dirt/snow/water/air
+            }
+        }
+
         public static bool IsSolid(byte id) => id != Air && id != Water;
 
         /// <summary>Opaque blocks hide the faces of their neighbours.</summary>

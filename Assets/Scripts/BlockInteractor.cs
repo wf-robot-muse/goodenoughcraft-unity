@@ -45,6 +45,29 @@ namespace GoodEnoughCraft
         public bool ControlEnabled { get; set; }
         /// <summary>Raised after any block edit (autosave/sync hook).</summary>
         public System.Action OnEdit;
+        // Loop 5 juice/audio hooks (block id, world centre pos).
+        public System.Action<byte, Vector3> OnMineHit;
+        public System.Action<byte, Vector3> OnBlockBroken;
+        public System.Action<byte, Vector3> OnBlockPlaced;
+
+        /// <summary>Swing curve (unit-tested): phase 0..1 maps to
+        /// held-block pitch degrees, Minecraft-like chop.</summary>
+        public static float SwingAngle(float phase)
+        {
+            float p = Mathf.Clamp01(phase);
+            float ease = Mathf.Sin(p * Mathf.PI);
+            return -ease * 58f;
+        }
+        public float SwingPhase => _swing;
+        /// <summary>Harness: force a mid-swing pose for screenshots.</summary>
+        public void DebugSwing(float phase)
+        {
+            // phase < 0 releases the hold. Held because harness
+            // frame times (software rendering) would otherwise
+            // advance the one-shot past completion before a shot.
+            _swingHeld = phase >= 0f;
+            if (_swingHeld) _swing = Mathf.Clamp01(phase);
+        }
 
         private VoxelWorld _world;
         private PlayerController _player;
@@ -68,6 +91,10 @@ namespace GoodEnoughCraft
         private Material _heldMaterial;
         private int _heldSlot = -1;
         private float _swing; // 0..1 place/mine swing animation
+        private bool _swingOneShot;
+        private bool _swingHeld;
+        private bool _swingHitDue;
+        private int _crackStage = -1;
 
         public void Init(VoxelWorld world, PlayerController player,
                          Material lineMaterial, Material crackMaterial)
@@ -453,11 +480,25 @@ namespace GoodEnoughCraft
                 _mineElapsed += Time.deltaTime;
                 float needed = Blocks.BreakSeconds(mineHit.Id);
                 MineProgress = Mathf.Clamp01(_mineElapsed / needed);
+                // Hit tick each swing cycle (Loop 5): sound +
+                // small burst, timed to the chop landing.
+                if (_swingHitDue)
+                {
+                    _swingHitDue = false;
+                    OnMineHit?.Invoke(mineHit.Id,
+                        new Vector3(mineHit.Block.x, mineHit.Block.y,
+                                    mineHit.Block.z) + Vector3.one * 0.5f);
+                }
                 if (_mineElapsed >= needed)
                 {
+                    byte brokenId = mineHit.Id;
+                    Vector3 brokenPos = new Vector3(
+                        mineHit.Block.x, mineHit.Block.y,
+                        mineHit.Block.z) + Vector3.one * 0.5f;
                     _world.SetBlockAndRemesh(mineHit.Block.x, mineHit.Block.y,
                                              mineHit.Block.z, Blocks.Air);
                     OnEdit?.Invoke();
+                    OnBlockBroken?.Invoke(brokenId, brokenPos);
                     _mining = false;
                     MineProgress = 0f;
                     _breakCooldown = BreakDelay;
@@ -480,23 +521,54 @@ namespace GoodEnoughCraft
                 _crackStageMaterial.mainTexture = _crackStages[stage];
             }
             RefreshHeldBlock();
-            // Swing: continuous while mining, one-shot on place.
-            if (_mining)
-                _swing = Mathf.Repeat(_swing + Time.deltaTime / 0.30f, 1f);
+            // Swing (Loop 5 polish): continuous chop while mining
+            // (0.28s cycle, hit tick at the chop landing), one-shot
+            // 0.22s swing on place. Alpha 0.60 preserved.
+            if (_swingHeld)
+            {
+                // Harness pose hold; real input clears it below.
+                if (_mining) _swingHeld = false;
+            }
+            else if (_mining)
+            {
+                float prev = _swing;
+                _swing = Mathf.Repeat(_swing + Time.deltaTime / 0.28f, 1f);
+                _swingOneShot = false;
+                if (_swing < prev || prev == 0f) _swingHitDue = true;
+            }
+            else if (_swingOneShot)
+            {
+                _swing += Time.deltaTime / 0.22f;
+                if (_swing >= 1f) { _swing = 0f; _swingOneShot = false; }
+            }
             else
                 _swing = Mathf.Max(0f, _swing - Time.deltaTime / 0.18f);
             if (_heldBlock != null)
             {
-                float swingAngle = -Mathf.Sin(_swing * Mathf.PI) * 55f;
+                float swingAngle = SwingAngle(_swing);
+                float bob = _player.HorizontalSpeed > 0.5f &&
+                            !_player.Flying
+                    ? Mathf.Sin(Time.time * 9f) * 0.012f : 0f;
                 _heldBlock.transform.localRotation =
-                    Quaternion.Euler(8f + swingAngle, -24f, 0f);
+                    Quaternion.Euler(8f + swingAngle, -24f,
+                                     swingAngle * 0.18f);
                 _heldBlock.transform.localScale = Vector3.one *
                     HeldBlockScale(_player.Eye.aspect);
                 Vector3 heldBase = HeldBlockOffset(_player.Eye.aspect);
                 _heldBlock.transform.localPosition = new Vector3(
                     heldBase.x,
-                    heldBase.y - Mathf.Sin(_swing * Mathf.PI) * 0.08f,
-                    heldBase.z);
+                    heldBase.y - Mathf.Sin(_swing * Mathf.PI) * 0.09f
+                    + bob,
+                    heldBase.z - Mathf.Sin(_swing * Mathf.PI) * 0.05f);
+            }
+            // Highlight pulse while mining (impact feedback).
+            if (_highlight.activeSelf)
+            {
+                float pulse = _mining
+                    ? 1.002f + 0.006f *
+                      (0.5f + 0.5f * Mathf.Sin(Time.time * 22f))
+                    : 1.002f;
+                _highlight.transform.localScale = Vector3.one * pulse;
             }
 
             // Placing: mouse/key hold repeat, pad one-press, touch tap.
@@ -536,7 +608,11 @@ namespace GoodEnoughCraft
             {
                 _world.SetBlockAndRemesh(cell.x, cell.y, cell.z, SelectedBlock);
                 OnEdit?.Invoke();
-                _swing = 0.15f; // place swing
+                OnBlockPlaced?.Invoke(SelectedBlock,
+                    new Vector3(cell.x, cell.y, cell.z) +
+                    Vector3.one * 0.5f);
+                _swing = 0f; // place swing one-shot
+                _swingOneShot = true;
                 return true;
             }
             return false;

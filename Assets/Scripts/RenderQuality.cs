@@ -10,68 +10,150 @@ namespace GoodEnoughCraft
     /// One pipeline asset serves every platform (WebGL/Android use the
     /// Mobile quality level), so tiers are applied at runtime per
     /// form factor instead of editing pipeline assets per platform:
-    /// phone = balanced (1024 shadow map, 2 cascades, SSAO on),
+    /// phone = balanced (1024 shadow map, 2 cascades, SSAO on,
+    /// renderScale 0.80, no bloom),
     /// desktop = high (2048, 4 cascades), low = shadows small, no
     /// SSAO/bloom. Wade can override in Settings > Gameplay.
     /// </summary>
     public static class RenderQuality
     {
-        public static string EffectiveTier(GameSettings settings)
+        /// <summary>One tier's full cost profile (pure, unit-tested).
+        /// Heat round 2026-12-15 (Wade: phone hot in Safari and
+        /// Chrome): balanced trims pixel count, shadow distance,
+        /// bloom, streaming budget and particle counts; 60 fps cap
+        /// kept for the smoothness Wade asked for in Loop 4.</summary>
+        public struct TierProfile
         {
-            string q = settings != null ? settings.graphicsQuality : "auto";
-            if (q == "high" || q == "balanced" || q == "low") return q;
-            bool phone = Application.isMobilePlatform ||
-                         Input.touchSupported && Screen.height > Screen.width ||
-                         Mathf.Min(Screen.width, Screen.height) < 600;
-            return phone ? "balanced" : "high";
+            public int ShadowmapResolution;
+            public int ShadowCascades;
+            public float ShadowDistance;
+            public int Msaa;
+            public float RenderScale;
+            public bool Ssao;
+            public bool SsaoDownsample;
+            public bool Bloom;
+            public float StreamingBudgetMs;
+            public int StreamingMaxBuilds;
+            public float ParticleScale;
         }
+
+        public static TierProfile ProfileFor(string tier)
+        {
+            switch (tier)
+            {
+                case "high":
+                    return new TierProfile
+                    {
+                        ShadowmapResolution = 2048, ShadowCascades = 4,
+                        ShadowDistance = 110f, Msaa = 4,
+                        RenderScale = 1f, Ssao = true,
+                        SsaoDownsample = false, Bloom = true,
+                        StreamingBudgetMs = 4f, StreamingMaxBuilds = 4,
+                        ParticleScale = 1f,
+                    };
+                case "low":
+                    return new TierProfile
+                    {
+                        ShadowmapResolution = 512, ShadowCascades = 1,
+                        ShadowDistance = 55f, Msaa = 1,
+                        RenderScale = 0.75f, Ssao = false,
+                        SsaoDownsample = true, Bloom = false,
+                        StreamingBudgetMs = 2f, StreamingMaxBuilds = 1,
+                        ParticleScale = 0.4f,
+                    };
+                default: // balanced (phone)
+                    return new TierProfile
+                    {
+                        ShadowmapResolution = 1024, ShadowCascades = 2,
+                        ShadowDistance = 60f, Msaa = 1,
+                        RenderScale = 0.80f, Ssao = true,
+                        SsaoDownsample = true, Bloom = false,
+                        StreamingBudgetMs = 2.5f,
+                        StreamingMaxBuilds = 2, ParticleScale = 0.6f,
+                    };
+            }
+        }
+
+        /// <summary>Phone form factor, pure for tests. BUG fixed
+        /// 2026-12-15: the old check (touch + portrait, or min
+        /// dimension &lt; 600) classified a landscape iPhone in
+        /// WebGL as desktop — device-pixel resolution (e.g.
+        /// 2556x1179) fails both clauses — so auto ran the HIGH
+        /// tier (renderScale 1, MSAA 4, 2048 shadows x4) on the
+        /// phone. Physical short side via dpi separates phones
+        /// (~2.6 in) from tablets (~5+ in) and touch desktops
+        /// (dpi ~96, short side 8+ in).</summary>
+        public static bool IsPhoneFormFactor(bool isMobilePlatform,
+            bool touchSupported, int width, int height, float dpi)
+        {
+            if (isMobilePlatform) return true;
+            if (!touchSupported) return false;
+            int minDim = Mathf.Min(width, height);
+            if (minDim < 600) return true; // CSS-pixel canvases
+            if (dpi >= 150f && minDim / dpi < 3.4f) return true;
+            return false;
+        }
+
+        public static string TierFor(GameSettings settings,
+            bool isMobilePlatform, bool touchSupported,
+            int width, int height, float dpi)
+        {
+            string q = settings != null ? settings.graphicsQuality
+                                        : "auto";
+            if (q == "high" || q == "balanced" || q == "low")
+                return q;
+            return IsPhoneFormFactor(isMobilePlatform, touchSupported,
+                                     width, height, dpi)
+                ? "balanced" : "high";
+        }
+
+        public static string EffectiveTier(GameSettings settings) =>
+            TierFor(settings, Application.isMobilePlatform,
+                    Input.touchSupported, Screen.width, Screen.height,
+                    Screen.dpi);
 
         public static void Apply(GameSettings settings, Light sun)
         {
             string tier = EffectiveTier(settings);
+            TierProfile profile = ProfileFor(tier);
             bool shadows = settings == null || settings.shadowsEnabled;
             var asset = GraphicsSettings.currentRenderPipeline
                 as UniversalRenderPipelineAsset;
             if (asset != null)
             {
-                switch (tier)
-                {
-                    case "high":
-                        asset.mainLightShadowmapResolution = 2048;
-                        asset.shadowCascadeCount = 4;
-                        asset.shadowDistance = 110f;
-                        asset.msaaSampleCount = 4;
-                        asset.renderScale = 1f;
-                        break;
-                    case "low":
-                        asset.mainLightShadowmapResolution = 512;
-                        asset.shadowCascadeCount = 1;
-                        asset.shadowDistance = 55f;
-                        asset.msaaSampleCount = 1;
-                        asset.renderScale = 0.75f;
-                        break;
-                    default: // balanced (phone; Loop 4 fix perf:
-                             // render scale + MSAA are the big
-                             // phone costs, shadows/SSAO kept)
-                        asset.mainLightShadowmapResolution = 1024;
-                        asset.shadowCascadeCount = 2;
-                        asset.shadowDistance = 70f;
-                        asset.msaaSampleCount = 1;
-                        asset.renderScale = 0.85f;
-                        break;
-                }
-                SetSsao(asset, tier != "low", tier == "balanced");
+                asset.mainLightShadowmapResolution =
+                    profile.ShadowmapResolution;
+                asset.shadowCascadeCount = profile.ShadowCascades;
+                asset.shadowDistance = profile.ShadowDistance;
+                asset.msaaSampleCount = profile.Msaa;
+                asset.renderScale = profile.RenderScale;
+                SetSsao(asset, profile.Ssao, profile.SsaoDownsample);
             }
+            VoxelWorld.ConfigureStreaming(profile.StreamingBudgetMs,
+                                          profile.StreamingMaxBuilds);
+            JuiceFx.ParticleScale = profile.ParticleScale;
             if (sun != null)
             {
-                sun.shadows = shadows ? LightShadows.Soft : LightShadows.None;
+                sun.shadows = shadows ? LightShadows.Soft
+                                      : LightShadows.None;
                 sun.shadowBias = 0.03f;
                 sun.shadowNormalBias = 0.6f;
                 sun.shadowNearPlane = 0.5f;
                 sun.shadowStrength = 0.85f;
             }
-            EnsurePostVolume(tier != "low");
-            Debug.Log("GEC-RENDER tier=" + tier + " shadows=" + shadows);
+            EnsurePostVolume(profile.Bloom);
+            Debug.Log("GEC-RENDER tier=" + tier + " shadows=" +
+                      shadows + " renderScale=" + profile.RenderScale +
+                      " shadowRes=" + profile.ShadowmapResolution +
+                      " cascades=" + profile.ShadowCascades +
+                      " shadowDist=" + profile.ShadowDistance +
+                      " msaa=" + profile.Msaa + " ssao=" +
+                      profile.Ssao + " bloom=" + profile.Bloom +
+                      " streamMs=" + profile.StreamingBudgetMs +
+                      " particleScale=" + profile.ParticleScale +
+                      " screen=" + Screen.width + "x" + Screen.height +
+                      " dpi=" + Screen.dpi.ToString("F0") +
+                      " touch=" + Input.touchSupported);
         }
 
         private static void SetSsao(UniversalRenderPipelineAsset asset,

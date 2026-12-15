@@ -328,7 +328,6 @@ namespace GoodEnoughCraft
                 _juice.Splash(_player.transform.position +
                               Vector3.up * 0.3f);
             };
-            _player.OnStep = id => _audio.PlayStep(id);
 
             var hudGo = new GameObject("Hud");
             hudGo.transform.SetParent(_sessionRoot.transform, false);

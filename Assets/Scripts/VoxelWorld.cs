@@ -11,8 +11,33 @@ namespace GoodEnoughCraft
     public sealed class VoxelWorld : MonoBehaviour
     {
         public const int ViewRadius = 6;
-        private const float BuildBudgetMs = 4f;
-        private const int MaxBuildsPerFrame = 4;
+        // Tier-tuned by RenderQuality (heat round 2026-12-15):
+        // phone balanced builds fewer chunks per frame so
+        // streaming CPU spreads out instead of spiking.
+        private static float BuildBudgetMs = 4f;
+        private static int MaxBuildsPerFrame = 4;
+        public static void ConfigureStreaming(float budgetMs,
+                                              int maxBuilds)
+        {
+            BuildBudgetMs = Mathf.Max(0.5f, budgetMs);
+            MaxBuildsPerFrame = Mathf.Max(1, maxBuilds);
+        }
+        public static float StreamingBudgetMs => BuildBudgetMs;
+        public static int StreamingMaxBuilds => MaxBuildsPerFrame;
+        // Reused work lists: no per-frame allocation while
+        // streaming (GC spikes read as hitches / heat).
+        private readonly List<Vector2Int> _pending =
+            new List<Vector2Int>();
+        private readonly List<Vector2Int> _far =
+            new List<Vector2Int>();
+        private Vector2Int _sortCenter;
+        private readonly System.Comparison<Vector2Int> _byDistance;
+        public VoxelWorld()
+        {
+            _byDistance = (a, b) =>
+                (a - _sortCenter).sqrMagnitude.CompareTo(
+                    (b - _sortCenter).sqrMagnitude);
+        }
 
         public WorldData Data { get; } = new WorldData();
         public Transform Focus { get; set; }
@@ -93,9 +118,11 @@ namespace GoodEnoughCraft
             }
 
             if (_dirty.Count == 0) return;
-            var pending = new List<Vector2Int>(_dirty);
-            pending.Sort((a, b) =>
-                (a - center).sqrMagnitude.CompareTo((b - center).sqrMagnitude));
+            _pending.Clear();
+            _pending.AddRange(_dirty);
+            _sortCenter = center;
+            _pending.Sort(_byDistance);
+            var pending = _pending;
             // Time-budgeted: always build at least the nearest chunk,
             // then keep going while this frame has budget. Fixed
             // 2/frame both starved streaming and spiked frames when
@@ -121,7 +148,8 @@ namespace GoodEnoughCraft
                 var coord = center + new Vector2Int(dx, dz);
                 if (!_views.ContainsKey(coord)) _dirty.Add(coord);
             }
-            var far = new List<Vector2Int>();
+            _far.Clear();
+            var far = _far;
             foreach (KeyValuePair<Vector2Int, ChunkView> pair in _views)
             {
                 Vector2Int d = pair.Key - center;

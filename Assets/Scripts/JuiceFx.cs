@@ -42,6 +42,11 @@ namespace GoodEnoughCraft
             new ParticleSystem.Particle[512];
 
         public int BurstCount { get; private set; }
+        /// <summary>Tier particle density (RenderQuality):
+        /// phone balanced 0.6, low 0.4 (heat round 2026-12-15).</summary>
+        public static float ParticleScale = 1f;
+        private static int ScaledCount(int count) =>
+            Mathf.Max(1, Mathf.RoundToInt(count * ParticleScale));
         public int ParticlesEmitted { get; private set; }
         public int PopCount { get; private set; }
         public int SettleCount { get; private set; }
@@ -82,7 +87,7 @@ namespace GoodEnoughCraft
             var main = _particles.main;
             main.loop = false;
             main.playOnAwake = false;
-            main.maxParticles = 512;
+            main.maxParticles = 384;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var emission = _particles.emission;
             emission.enabled = false; // manual Emit only
@@ -147,7 +152,8 @@ namespace GoodEnoughCraft
             BurstCount++;
             if (_particles == null) return;
             Color baseColor = Blocks.FaceColor(blockId, 0);
-            for (int i = 0; i < count; i++)
+            int scaled = ScaledCount(count);
+            for (int i = 0; i < scaled; i++)
             {
                 float shade = Rand(0.75f, 1.15f);
                 var emit = new ParticleSystem.EmitParams
@@ -175,7 +181,7 @@ namespace GoodEnoughCraft
         {
             BurstCount++;
             if (_particles == null) return;
-            for (int i = 0; i < 26; i++)
+            for (int i = 0; i < ScaledCount(26); i++)
             {
                 var emit = new ParticleSystem.EmitParams
                 {

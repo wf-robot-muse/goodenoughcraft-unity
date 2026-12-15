@@ -294,5 +294,39 @@ namespace GoodEnoughCraft.Tests
                 Object.DestroyImmediate(go);
             }
         }
+        // Wade 2026-12-15: walking footsteps removed; jump/
+        // landing sounds kept. No footstep hook may exist, and
+        // the landing thud path (step_earth via PlaySfx) fires.
+        [Test]
+        public void NoFootstepHooksLandingKept()
+        {
+            Assert.IsNull(typeof(GameAudio).GetMethod("PlayStep"),
+                "PlayStep must not exist");
+            Assert.IsNull(typeof(PlayerController).GetField("OnStep"),
+                "OnStep hook must not exist");
+            Assert.IsNotNull(
+                typeof(PlayerController).GetField("OnLanded"),
+                "landing hook kept");
+            Assert.IsNotNull(
+                typeof(PlayerController).GetField("OnSplash"),
+                "splash hook kept");
+            var go = new GameObject("LandingAudioTest");
+            try
+            {
+                var audio = go.AddComponent<GameAudio>();
+                audio.Init();
+                audio.ApplySettings(new GameSettings());
+                int before = audio.SfxCallCount;
+                // GameApp.OnLanded wiring: step_earth thud.
+                audio.PlaySfx("step", "earth", 1.0f);
+                Assert.AreEqual(before + 1, audio.SfxCallCount);
+                Assert.AreEqual("step_earth", audio.LastSfx);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
     }
 }

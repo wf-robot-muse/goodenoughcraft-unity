@@ -160,6 +160,8 @@ namespace GoodEnoughCraft
             {
                 Vector3 pos0 = player.transform.position;
                 float yaw0 = player.Yaw, pitch0 = player.Pitch;
+                int sfxBeforeMove = _app.Audio != null
+                    ? _app.Audio.SfxCallCount : -1;
                 var joyP = new Vector2(
                     left ? Screen.width * 0.78f : Screen.width * 0.20f,
                     Screen.height * 0.45f);
@@ -191,6 +193,16 @@ namespace GoodEnoughCraft
                     " pitch " + pitch0.ToString("F1") + "->" +
                     player.Pitch.ToString("F1") +
                     " moveAxes=" + TouchState.MoveAxes);
+                // Wade 2026-12-15: no walking footsteps. Movement
+                // must not fire step SFX (a landing thud is the
+                // only step_earth allowed, and this segment does
+                // not land from a fall).
+                Debug.Log("GEC-STEP sfxDeltaDuringMove=" +
+                    ((_app.Audio != null
+                        ? _app.Audio.SfxCallCount : -1) -
+                     sfxBeforeMove) + " lastSfx=" +
+                    (_app.Audio != null ? _app.Audio.LastSfx
+                                        : "none"));
                 Send(S(20, TouchSamplePhase.Ended, joyP),
                      S(21, TouchSamplePhase.Ended, lookP));
                 yield return null;

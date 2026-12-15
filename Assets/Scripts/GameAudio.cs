@@ -25,7 +25,9 @@ namespace GoodEnoughCraft
     /// </summary>
     public sealed class GameAudio : MonoBehaviour
     {
-        private const int SfxVoices = 12;
+        // 8 voices: plenty for dig/place/UI overlap; fewer
+        // always-on sources on phone (heat round 2026-12-15).
+        private const int SfxVoices = 8;
 
         private readonly Dictionary<string, AudioClip> _clips =
             new Dictionary<string, AudioClip>();
@@ -355,8 +357,8 @@ namespace GoodEnoughCraft
                                             PitchJitter(0.08f));
         public void PlayPop() => PlaySfx("pop", "earth",
                                          PitchJitter(0.06f));
-        public void PlayStep(byte blockId) =>
-            PlaySfx("step", Blocks.MaterialFamily(blockId),
-                    PitchJitter(0.1f));
+        // No PlayStep: walking footsteps removed (Wade
+        // 2026-12-15). Landing thud still uses the step_earth
+        // clip via PlaySfx from GameApp.OnLanded.
     }
 }

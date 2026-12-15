@@ -281,6 +281,12 @@ Loop 5 audio re-test (Wade, 2026-12-15): "Problem was phone on silent. I also do
 
 Loop 5 item added (Wade, 2026-12-15): "My phone also got a little hot testing in both safari and chrome." Performance/thermal optimization item (both iOS browsers — WebGL GPU/CPU load): profile render scale, shadows, SSAO/post, chunk streaming/meshing, particle counts, frame cap; auto tier defaults for phone.
 
+Loop 5 fix round built 2026-12-15 (Wade confirmed footsteps + phone heat; awaiting re-test, Loop 6 NOT started):
+1. Walking footsteps removed entirely (OnStep/PlayStep deleted; landing thud step_earth, splash, dig/place, UI kept). Proof: NoFootstepHooksLandingKept test; harness GEC-STEP sfxDeltaDuringMove=0 both orientations.
+2. Phone heat root cause: auto-tier detection classified landscape iPhone WebGL as desktop (device-pixel resolution fails portrait/min<600 checks) -> HIGH tier on phone (renderScale 1.0, MSAA 4, 2048 shadows x4 cascades, full SSAO, bloom). Fix: physical short-side via dpi (phone ~2.6in vs tablet/touch-desktop 5+in), pure TierFor/IsPhoneFormFactor unit-tested incl. 2556x1179@460dpi landscape.
+3. Balanced (phone) trims: renderScale 0.85->0.80, shadow distance 70->60 (1024/2 cascades kept), MSAA 1 kept, SSAO downsampled kept, bloom off (ACES/grade/vignette kept), streaming budget 4ms/4 -> 2.5ms/2 chunks, particle scale 0.6 (max 384), SFX voices 12->8, streaming work lists reused (no per-frame alloc). 60fps cap kept for smoothness (30fps considered, rejected: Wade asked smoother movement; pixel/shadow/post cuts target load instead). Expected load: vs accidental HIGH, ~36% fewer shaded pixels (0.8^2) before MSAA/shadow/bloom savings; vs prior balanced ~11% fewer pixels + no bloom passes. Fact: values; opinion: heat improvement — Wade judges on device, headless frame times are software rendering.
+Evidence: EditMode 70/70 (3 new); Linux build clean 0 errors; harness 844x390 + 390x844 exit 0, 23 screenshots each inspected (front/noon/settings-gameplay auto/settings-audio/touch HUD; noon visually unchanged), MOVEPAN/R2/E2E pause-save-quit-continue + button class audit pass; portrait mine/place deltas 0 = known persisted-world harness artifact, landscape mine/place SFX deltas pass.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

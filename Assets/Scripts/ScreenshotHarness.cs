@@ -198,6 +198,85 @@ namespace GoodEnoughCraft
                 yield return null;
             }
 
+            // LOOP 4 ROUND 2 proof (Wade: no lower-left dead
+            // zone): tap/hold in lower-left interact; drag there
+            // is the floating joystick; second finger interacts
+            // while moving; held block visible + selection sync.
+            {
+                var ll = new Vector2(Screen.width * 0.15f,
+                                     Screen.height * 0.42f);
+                player.RestoreState(player.transform.position,
+                                    180f, 65f, true,
+                                    player.FlashlightOn);
+                yield return null; yield return null;
+                int placeBefore = TouchState.PlaceTapCount;
+                Send(S(40, TouchSamplePhase.Began, ll));
+                Send(S(40, TouchSamplePhase.Ended, ll));
+                // Buffered place: not instant, lands after 0.08s.
+                Debug.Log("GEC-R2 lowerleft tap immediateDelta=" +
+                    (TouchState.PlaceTapCount - placeBefore));
+                yield return new WaitForSecondsRealtime(0.25f);
+                Send();
+                Debug.Log("GEC-R2 lowerleft tap bufferedDelta=" +
+                    (TouchState.PlaceTapCount - placeBefore) +
+                    " pos=" + TouchState.PlaceScreenPos);
+                // Hold lower-left digs.
+                Send(S(41, TouchSamplePhase.Began, ll));
+                float maxProgress = 0f;
+                for (int i = 0; i < 20; i++)
+                {
+                    Send(S(41, TouchSamplePhase.Stationary, ll));
+                    yield return null;
+                    maxProgress = Mathf.Max(maxProgress,
+                        _app.Interactor.MineProgress);
+                }
+                Debug.Log("GEC-R2 lowerleft hold mining=" +
+                    TouchState.Mining + " maxProgress=" +
+                    maxProgress.ToString("F2"));
+                // Drag from same touch: mining cancels, joystick.
+                for (int i = 0; i < 10; i++)
+                {
+                    Send(S(41, TouchSamplePhase.Moved,
+                           ll + new Vector2(0, 60)));
+                    yield return null;
+                }
+                Debug.Log("GEC-R2 drag-to-joystick mining=" +
+                    TouchState.Mining + " moveActive=" +
+                    touch.MoveActive + " axes=" + TouchState.MoveAxes +
+                    " joyOrigin=" + touch.JoyOrigin);
+                // Second finger tap places while moving.
+                var tapP = new Vector2(Screen.width * 0.35f,
+                                       Screen.height * 0.55f);
+                int place2 = TouchState.PlaceTapCount;
+                Send(S(41, TouchSamplePhase.Stationary,
+                       ll + new Vector2(0, 60)),
+                     S(42, TouchSamplePhase.Began, tapP));
+                Send(S(41, TouchSamplePhase.Stationary,
+                       ll + new Vector2(0, 60)),
+                     S(42, TouchSamplePhase.Ended, tapP));
+                yield return new WaitForSecondsRealtime(0.25f);
+                Send(S(41, TouchSamplePhase.Stationary,
+                       ll + new Vector2(0, 60)));
+                Debug.Log("GEC-R2 second-finger place delta=" +
+                    (TouchState.PlaceTapCount - place2) +
+                    " axesWhileMoving=" + TouchState.MoveAxes);
+                Send(S(41, TouchSamplePhase.Ended, ll));
+                yield return null;
+                // Held block always visible + tracks selection.
+                _app.Interactor.SetSelectedSlot(5);
+                yield return null;
+                Debug.Log("GEC-R2 heldblock visible=" +
+                    _app.Interactor.HeldBlockVisible +
+                    " heldSlot=" + _app.Interactor.HeldSlot +
+                    " selected=" + _app.Interactor.SelectedSlot +
+                    " localPos=" +
+                    _app.Interactor.HeldBlockLocalPosition);
+                player.RestoreState(player.transform.position,
+                                    180f, 35f, true,
+                                    player.FlashlightOn);
+                yield return null;
+            }
+
             // FLY on, then off, then on (state must track presses).
             Send(S(1, TouchSamplePhase.Began, Btn("fly")));
             yield return null; yield return null;
@@ -459,16 +538,28 @@ namespace GoodEnoughCraft
             Debug.Log($"GEC-FRAME avg {avgMs:F2} ms ({1000f / avgMs:F1} fps) " +
                       $"at {Screen.width}x{Screen.height}");
             _app.PrepareShotView(night: false, flashlight: false);
+            _app.Interactor.SetSelectedSlot(0);
             yield return Shot("game-noon");
             yield return TouchProof();
             _app.PrepareShotView(night: false, flashlight: false);
+            _app.Interactor.SetSelectedSlot(0);
             if (_app.Touch != null)
             {
+                var joyStart = new Vector2(Screen.width * 0.2f,
+                                           Screen.height * 0.45f);
                 _app.Touch.SimulateTouches(
                     new[] { new TouchSample(9, TouchSamplePhase.Began,
-                        new Vector2(Screen.width * 0.2f,
-                                    Screen.height * 0.45f)) },
+                                            joyStart) },
                     Screen.width, Screen.height);
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(9, TouchSamplePhase.Moved,
+                        joyStart + new Vector2(25f, 55f)) },
+                    Screen.width, Screen.height);
+                Debug.Log("GEC-R2 joystick-visual moveActive=" +
+                    _app.Touch.MoveActive + " origin=" +
+                    _app.Touch.JoyOrigin + " axes=" +
+                    TouchState.MoveAxes + " heldVisible=" +
+                    _app.Interactor.HeldBlockVisible);
             }
             yield return Shot("game-touch");
             if (_app.Touch != null)

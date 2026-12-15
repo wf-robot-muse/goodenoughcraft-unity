@@ -40,9 +40,16 @@ namespace GoodEnoughCraft
     {
         public bool LayerEnabled { get; set; }
         // Harness diagnostics (regression 2026-12-14).
-        public int JoyTouchId => _joyTouchId;
-        public int LookTouchId => _lookTouchId;
-        public bool LookDragging => _lookDragging;
+        public int JoyTouchId => _moveTouch?.Id ?? -1;
+        public int LookTouchId => _lookTouch?.Id ?? -1;
+        public bool LookDragging => _lookTouch != null;
+        public bool MoveActive => _moveTouch != null;
+        public Vector2 JoyOrigin => _moveTouch?.Start ?? Vector2.zero;
+        public Vector2 JoyPos => _moveTouch?.Last ?? Vector2.zero;
+        public int PendingPlaceCount => _pendingPlaces.Count;
+        /// <summary>Injectable clock seam for unit tests.</summary>
+        public System.Func<float> Clock = () => Time.time;
+        private float Now => Clock();
         public System.Func<bool> IsFlying;
         public System.Func<bool> IsLampOn;
         public System.Func<float> MineProgressProvider;
@@ -55,15 +62,30 @@ namespace GoodEnoughCraft
         public const float DoubleTapWindow = 0.35f;
         public static bool IsDoubleTap(float lastPressAt, float now) =>
             now - lastPressAt <= DoubleTapWindow + 0.001f;
-        private int _joyTouchId = -1;
-        private Vector2 _joyOrigin;
-        private Vector2 _joyPos;
-        private int _lookTouchId = -1;
-        private Vector2 _lookStart;
-        private Vector2 _lookLast;
-        private float _lookStartTime;
-        private bool _lookDragging;
-        private bool _lookMining;
+        // Loop 4 round 2 (Wade 2026-12-14): no joystick dead
+        // zone. Every non-button/hotbar touch starts Pending:
+        // tap = place (buffered), hold still = dig, drag =
+        // floating joystick on the move side / look on the look
+        // side — the same disambiguation the right side already
+        // had, applied everywhere incl. lower-left.
+        private enum TrackMode { Pending, Move, Look }
+        private sealed class Track
+        {
+            public int Id;
+            public Vector2 Start;
+            public Vector2 Last;
+            public float StartTime;
+            public TrackMode Mode = TrackMode.Pending;
+            public bool Mining;
+        }
+        private readonly Dictionary<int, Track> _tracks =
+            new Dictionary<int, Track>();
+        private Track _moveTouch;
+        private Track _lookTouch;
+        private Track _mineTouch;
+        // Buffered place taps: (due time, screen pos).
+        private readonly List<(float due, Vector2 pos)> _pendingPlaces =
+            new List<(float, Vector2)>();
         // touch id -> button name, from Began until Ended/Canceled.
         private readonly Dictionary<int, string> _buttonByTouch =
             new Dictionary<int, string>();
@@ -94,9 +116,36 @@ namespace GoodEnoughCraft
         /// hold; 0.28s read as unresponsive). Tap-to-place window
         /// is the same threshold.</summary>
         public const float MineHoldThreshold = 0.12f;
+        /// <summary>Place buffer (Wade 2026-12-14: placing was
+        /// too abrupt, buffer like digging but slightly
+        /// shorter): a tap's block sets this long after
+        /// touch-down, not instantly on release.</summary>
+        public const float PlaceBufferSeconds = 0.08f;
         /// <summary>Release within this window (no drag) = tap
         /// place, Minecraft-style.</summary>
         public const float TapPlaceWindow = 0.28f;
+        /// <summary>Drag distance that classifies a pending
+        /// touch as joystick-move / look.</summary>
+        public const float DragThresholdPx = 14f;
+        /// <summary>Joystick full-deflection radius (rim=sprint
+        /// forward).</summary>
+        public const float JoystickRadiusPx = 70f;
+
+        /// <summary>Move side of the screen (drag = floating
+        /// joystick); the other side drags to look. Tap/hold
+        /// interact works on BOTH sides — there is no dead
+        /// zone. Left-handed mirrors.</summary>
+        public static bool IsMoveSide(Vector2 pos, int w, bool left) =>
+            left ? pos.x > w * 0.5f : pos.x < w * 0.5f;
+
+        /// <summary>Joystick axes from drag offset: deadzone-free
+        /// linear to rim, clamped to unit circle.</summary>
+        public static Vector2 JoystickAxes(Vector2 delta, float scale)
+        {
+            Vector2 axes = delta / (JoystickRadiusPx * scale);
+            if (axes.magnitude > 1f) axes.Normalize();
+            return axes;
+        }
 
         private bool LeftHanded =>
             InputPoller.Settings != null && InputPoller.Settings.leftHanded;
@@ -147,40 +196,13 @@ namespace GoodEnoughCraft
             }
         }
 
-        /// <summary>Joystick claim zone: bottom corner only
-        /// (Loop 4 fix, Wade: dig/place "confined to a small
-        /// portion of the screen"). Minecraft Bedrock touch mode
-        /// taps/holds ANYWHERE on the target block; the old zone
-        /// claimed the whole left 42% of the screen for the
-        /// joystick, so dig/place only worked on the right side.
-        /// Now only the bottom-corner thumb area starts the
-        /// joystick; every other touch (incl. upper-left) is
-        /// look / tap-place / hold-mine at the finger.</summary>
-        public static bool IsJoystickZone(Vector2 pos, int w, int h,
-                                          bool left)
-        {
-            float hotbar = GrayboxHud.HotbarTopFromBottom(w, h) + 8f;
-            if (pos.y < hotbar) return false;
-            // Regression fix 2026-12-14 (Wade: can't move): the
-            // 120px-tall zone was too small in portrait — a natural
-            // thumb start above it became a look/mine touch and
-            // movement never engaged. Zone reaches 55% of height
-            // (still leaves upper screen for dig/place/look).
-            float zoneTop = Mathf.Max(hotbar + 120f * ScaleFor(w, h),
-                                      h * 0.55f);
-            if (pos.y > zoneTop) return false;
-            return left ? pos.x > w * 0.58f : pos.x < w * 0.42f;
-        }
-
-        private bool InMoveZone(Vector2 pos) =>
-            IsJoystickZone(pos, _w, _h, LeftHanded);
-
         private void ResetTouchTracking()
         {
-            _joyTouchId = -1;
-            _lookTouchId = -1;
-            _lookDragging = false;
-            _lookMining = false;
+            _tracks.Clear();
+            _moveTouch = null;
+            _lookTouch = null;
+            _mineTouch = null;
+            _pendingPlaces.Clear();
             _buttonByTouch.Clear();
             _pressedButtons.Clear();
             TouchState.MoveAxes = Vector2.zero;
@@ -188,6 +210,7 @@ namespace GoodEnoughCraft
             TouchState.JumpHeld = false;
             TouchState.DownHeld = false;
             TouchState.Mining = false;
+            TouchState.Interacting = false;
         }
 
         private void OnDisable() => ResetTouchTracking();
@@ -254,6 +277,7 @@ namespace GoodEnoughCraft
             }
             TouchState.Active = _seenTouch;
             if (!_seenTouch) return;
+            float now = Now;
 
             var presentIds = new HashSet<int>();
             foreach (TouchSample touch in samples)
@@ -266,17 +290,17 @@ namespace GoodEnoughCraft
                 {
                     case TouchSamplePhase.Began:
                     {
-                        // Fix round 4 (Wade: LAMP/FLY flicker when
-                        // pressed): some WebGL/iOS backends re-report
-                        // Began for a held touch. Without this guard
-                        // each re-report re-increments the press
-                        // counter and the toggle flips every frame.
-                        // A Began for an already-tracked id is a
-                        // held touch, not a new press.
+                        // Fix round 4 flicker guard: a Began for an
+                        // already-tracked id is a held touch
+                        // re-reported by the backend, not a press.
                         if (_buttonByTouch.ContainsKey(touch.Id) ||
-                            touch.Id == _joyTouchId ||
-                            touch.Id == _lookTouchId)
+                            _tracks.ContainsKey(touch.Id))
+                        {
+                            if (_tracks.TryGetValue(touch.Id,
+                                    out Track held))
+                                held.Last = pos;
                             continue;
+                        }
                         InputPoller.NoteTouch();
                         string button = ButtonAt(guiPos);
                         if (button != null)
@@ -285,12 +309,12 @@ namespace GoodEnoughCraft
                             _pressedButtons.Add(button);
                             if (button == "jump")
                             {
-                                if (IsDoubleTap(_lastJumpPressAt, Time.time))
+                                if (IsDoubleTap(_lastJumpPressAt, now))
                                 {
                                     TouchState.FlyPressCount++;
                                     _lastJumpPressAt = -10f;
                                 }
-                                else _lastJumpPressAt = Time.time;
+                                else _lastJumpPressAt = now;
                             }
                             else if (button == "pause")
                                 TouchState.PausePressCount++;
@@ -308,69 +332,55 @@ namespace GoodEnoughCraft
                             _buttonByTouch[touch.Id] = "hotbar";
                             continue;
                         }
-                        if (_joyTouchId < 0 && InMoveZone(pos))
+                        // Pending: tap/hold/drag decided by what
+                        // the finger does next, anywhere on
+                        // screen (no joystick dead zone).
+                        _tracks[touch.Id] = new Track
                         {
-                            _joyTouchId = touch.Id;
-                            _joyOrigin = pos;
-                            _joyPos = pos;
-                        }
-                        else if (_lookTouchId < 0)
-                        {
-                            _lookTouchId = touch.Id;
-                            _lookStart = pos;
-                            _lookLast = pos;
-                            _lookStartTime = Time.time;
-                            _lookDragging = false;
-                            _lookMining = false;
-                        }
+                            Id = touch.Id, Start = pos, Last = pos,
+                            StartTime = now,
+                        };
                         break;
                     }
                     case TouchSamplePhase.Moved:
                     case TouchSamplePhase.Stationary:
                     {
-                        if (touch.Id == _joyTouchId) _joyPos = pos;
-                        else if (touch.Id == _lookTouchId)
+                        if (!_tracks.TryGetValue(touch.Id,
+                                out Track track)) break;
+                        Vector2 prev = track.Last;
+                        track.Last = pos;
+                        if (track.Mode == TrackMode.Look)
+                            TouchState.LookDelta += pos - prev;
+                        else if (track.Mode == TrackMode.Pending &&
+                                 Vector2.Distance(pos, track.Start) >
+                                     DragThresholdPx * Scale)
                         {
-                            // REGRESSION 2026-12-14 (Wade: can't
-                            // pan): mining engaged at 0.12s before a
-                            // slow/low-fps drag crossed the threshold,
-                            // and _lookMining then blocked dragging
-                            // forever. Dragging must cancel mining
-                            // (Minecraft: drag = look, still hold =
-                            // mine).
-                            if (!_lookDragging &&
-                                Vector2.Distance(pos, _lookStart) >
-                                    14 * Scale)
-                            {
-                                _lookDragging = true;
-                                _lookMining = false;
-                            }
-                            if (_lookDragging)
-                                TouchState.LookDelta += pos - _lookLast;
-                            _lookLast = pos;
+                            ClassifyDrag(track, pos);
                         }
                         break;
                     }
                     case TouchSamplePhase.Ended:
                     case TouchSamplePhase.Canceled:
                     {
-                        if (touch.Id == _joyTouchId) _joyTouchId = -1;
-                        else if (touch.Id == _lookTouchId)
+                        if (_tracks.TryGetValue(touch.Id,
+                                out Track track))
                         {
-                            float held = Time.time - _lookStartTime;
-                            // Tap tolerance (Minecraft): a quick tap
-                            // places even if it ran slightly past
-                            // the mine-start threshold; cracking had
-                            // barely begun, intent was a tap.
-                            if (!_lookDragging &&
+                            float held = now - track.StartTime;
+                            // Tap = place, buffered: block sets
+                            // PlaceBufferSeconds after touch-down
+                            // (Wade: not abrupt; slightly shorter
+                            // than the dig hold threshold). A tap
+                            // released after the buffer elapsed
+                            // places immediately.
+                            if (track.Mode == TrackMode.Pending &&
                                 held < TapPlaceWindow &&
                                 touch.Phase == TouchSamplePhase.Ended)
                             {
-                                TouchState.PlaceTapCount++;
-                                TouchState.PlaceScreenPos = pos;
+                                _pendingPlaces.Add((
+                                    track.StartTime +
+                                        PlaceBufferSeconds, pos));
                             }
-                            _lookTouchId = -1;
-                            _lookMining = false;
+                            ReleaseTrack(track);
                         }
                         _buttonByTouch.Remove(touch.Id);
                         break;
@@ -380,49 +390,66 @@ namespace GoodEnoughCraft
 
             // Prune tracked ids whose touch vanished without an
             // Ended/Canceled phase (OS gesture, focus loss).
-            if (_joyTouchId >= 0 && !presentIds.Contains(_joyTouchId))
-                _joyTouchId = -1;
-            if (_lookTouchId >= 0 && !presentIds.Contains(_lookTouchId))
+            // Only prune when samples were actually polled this
+            // frame (empty list = buffered-place tick).
+            if (samples.Count > 0)
             {
-                _lookTouchId = -1;
-                _lookMining = false;
-                _lookDragging = false;
+                var vanishedTracks = new List<Track>();
+                foreach (Track track in _tracks.Values)
+                    if (!presentIds.Contains(track.Id))
+                        vanishedTracks.Add(track);
+                foreach (Track track in vanishedTracks)
+                    ReleaseTrack(track);
+                var vanished = new List<int>();
+                foreach (int id in _buttonByTouch.Keys)
+                    if (!presentIds.Contains(id)) vanished.Add(id);
+                foreach (int id in vanished)
+                    _buttonByTouch.Remove(id);
             }
-            var vanished = new List<int>();
-            foreach (int id in _buttonByTouch.Keys)
-                if (!presentIds.Contains(id)) vanished.Add(id);
-            foreach (int id in vanished) _buttonByTouch.Remove(id);
 
-            // Held/pressed state from tracked button touches: true
-            // from Began until Ended, whatever phase the backend
-            // reports for a still finger (the old Moved/Stationary-
-            // only check is why JUMP/DOWN read as dead on iOS).
+            // Held/pressed state from tracked button touches.
             _pressedButtons.Clear();
             foreach (string button in _buttonByTouch.Values)
                 _pressedButtons.Add(button);
             TouchState.JumpHeld = _pressedButtons.Contains("jump");
             TouchState.DownHeld = _pressedButtons.Contains("down");
 
-            // Hold-to-mine: still press past the threshold.
-            if (_lookTouchId >= 0 && !_lookDragging &&
-                Time.time - _lookStartTime >= MineHoldThreshold)
-                _lookMining = true;
-            TouchState.Mining = _lookMining && _lookTouchId >= 0;
-            if (TouchState.Mining) TouchState.MineScreenPos = _lookLast;
-            // Highlight the block under the finger from touch-down
-            // (Minecraft shows the targeted block immediately),
-            // not only once mining starts.
-            TouchState.Interacting = _lookTouchId >= 0 && !_lookDragging;
-            if (TouchState.Interacting)
-                TouchState.MineScreenPos = _lookLast;
-
-            // Joystick axes.
-            if (_joyTouchId >= 0)
+            // Hold-to-mine: a still pending touch past the
+            // threshold digs under the finger (anywhere,
+            // including lower-left and as a second finger while
+            // moving). Dragging cancels mining and classifies
+            // as move/look (regression fix preserved).
+            _mineTouch = null;
+            Track interactTouch = null;
+            foreach (Track track in _tracks.Values)
             {
-                float radius = 70 * Scale;
-                Vector2 delta = _joyPos - _joyOrigin;
-                Vector2 axes = delta / radius;
-                if (axes.magnitude > 1f) axes.Normalize();
+                if (track.Mode != TrackMode.Pending) continue;
+                track.Mining =
+                    now - track.StartTime >= MineHoldThreshold;
+                if (track.Mining) _mineTouch = track;
+                interactTouch = track;
+            }
+            TouchState.Mining = _mineTouch != null;
+            // Highlight block under finger from touch-down.
+            Track shown = _mineTouch ?? interactTouch;
+            TouchState.Interacting = shown != null;
+            if (shown != null)
+                TouchState.MineScreenPos = shown.Last;
+
+            // Buffered places due now.
+            for (int i = _pendingPlaces.Count - 1; i >= 0; i--)
+            {
+                if (now < _pendingPlaces[i].due) continue;
+                TouchState.PlaceScreenPos = _pendingPlaces[i].pos;
+                TouchState.PlaceTapCount++;
+                _pendingPlaces.RemoveAt(i);
+            }
+
+            // Floating joystick axes from drag offset.
+            if (_moveTouch != null)
+            {
+                Vector2 axes = JoystickAxes(
+                    _moveTouch.Last - _moveTouch.Start, Scale);
                 TouchState.MoveAxes = axes;
                 TouchState.Sprint = axes.y > 0.92f;
             }
@@ -431,6 +458,45 @@ namespace GoodEnoughCraft
                 TouchState.MoveAxes = Vector2.zero;
                 TouchState.Sprint = false;
             }
+        }
+
+        private void ClassifyDrag(Track track, Vector2 pos)
+        {
+            track.Mining = false;
+            bool moveSide = IsMoveSide(track.Start, _w, LeftHanded);
+            // Preferred role by side; if taken (second finger
+            // while moving/looking), fall back to the other role
+            // so the finger still does something intuitive.
+            if (moveSide && _moveTouch == null)
+            {
+                track.Mode = TrackMode.Move;
+                _moveTouch = track;
+            }
+            else if (!moveSide && _lookTouch == null)
+            {
+                track.Mode = TrackMode.Look;
+                _lookTouch = track;
+            }
+            else if (_lookTouch == null)
+            {
+                track.Mode = TrackMode.Look;
+                _lookTouch = track;
+            }
+            else if (_moveTouch == null)
+            {
+                track.Mode = TrackMode.Move;
+                _moveTouch = track;
+            }
+            // else: both roles taken; stay Pending so tap/hold
+            // interact still works for this finger.
+        }
+
+        private void ReleaseTrack(Track track)
+        {
+            if (_moveTouch == track) _moveTouch = null;
+            if (_lookTouch == track) _lookTouch = null;
+            if (_mineTouch == track) _mineTouch = null;
+            _tracks.Remove(track.Id);
         }
 
         private string ButtonAt(Vector2 guiPos)
@@ -446,6 +512,22 @@ namespace GoodEnoughCraft
                 if (r.Contains(guiPos)) return name;
             }
             return null;
+        }
+
+        private void FillCircle(Vector2 center, float radius,
+                                Color color)
+        {
+            const int rows = 9;
+            for (int i = 0; i < rows; i++)
+            {
+                float t = (i + 0.5f) / rows * 2f - 1f;
+                float half = radius * Mathf.Sqrt(
+                    Mathf.Max(0f, 1f - t * t));
+                float rowH = radius * 2f / rows;
+                Fill(new Rect(center.x - half,
+                              center.y + t * radius - rowH * 0.5f,
+                              half * 2f, rowH + 1f), color);
+            }
         }
 
         private void Fill(Rect rect, Color color)
@@ -499,17 +581,32 @@ namespace GoodEnoughCraft
                        active: lampOn);
             DrawButton("pause", "II");
 
-            if (_joyTouchId >= 0)
+            // Floating joystick visual: base where the thumb
+            // landed, knob follows (clamped to rim). Shown from
+            // touch-down on the move side so the control reads
+            // as a joystick before the drag classifies.
+            Track joyShown = _moveTouch;
+            if (joyShown == null)
+                foreach (Track track in _tracks.Values)
+                    if (track.Mode == TrackMode.Pending &&
+                        IsMoveSide(track.Start, _w, LeftHanded))
+                        joyShown = track;
+            if (joyShown != null)
             {
-                float radius = 70 * s;
-                var originGui = new Vector2(_joyOrigin.x, _h - _joyOrigin.y);
-                Fill(new Rect(originGui.x - radius, originGui.y - radius,
-                              radius * 2, radius * 2),
-                     new Color(1f, 1f, 1f, 0.10f));
-                var knobGui = new Vector2(_joyPos.x, _h - _joyPos.y);
+                float radius = JoystickRadiusPx * s;
+                var originGui = new Vector2(joyShown.Start.x,
+                                            _h - joyShown.Start.y);
+                FillCircle(originGui, radius,
+                           new Color(1f, 1f, 1f, 0.12f));
+                Vector2 knob = joyShown.Last;
+                Vector2 offset = knob - joyShown.Start;
+                if (offset.magnitude > radius)
+                    knob = joyShown.Start +
+                           offset.normalized * radius;
+                var knobGui = new Vector2(knob.x, _h - knob.y);
                 float kr = 30 * s;
-                Fill(new Rect(knobGui.x - kr, knobGui.y - kr, kr * 2, kr * 2),
-                     new Color(1f, 1f, 1f, 0.35f));
+                FillCircle(knobGui, kr,
+                           new Color(1f, 1f, 1f, 0.38f));
             }
 
             if (TouchState.Mining && MineProgressProvider != null)

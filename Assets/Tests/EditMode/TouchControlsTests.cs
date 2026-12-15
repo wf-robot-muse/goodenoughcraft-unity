@@ -10,6 +10,7 @@ namespace GoodEnoughCraft.Tests
     {
         private GameObject _go;
         private TouchControls _touch;
+        private float _now;
         private const int W = 844;  // iPhone landscape CSS px
         private const int H = 390;
 
@@ -18,6 +19,9 @@ namespace GoodEnoughCraft.Tests
         {
             _go = new GameObject("TouchTest");
             _touch = _go.AddComponent<TouchControls>();
+            _now = 100f;
+            _touch.Clock = () => _now;
+            InputPoller.Settings = new GameSettings();
             TouchState.Reset();
         }
 
@@ -234,35 +238,184 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
-        public void DigPlaceFullScreenNotConfined()
+        public void NoDeadZoneTapHoldDragEverywhere()
         {
-            // Loop 4 fix (Wade): dig/place confined to a small
-            // portion of the screen. Minecraft touch mode acts
-            // anywhere on the target; only the bottom-corner
-            // thumb area claims the joystick.
-            Assert.IsFalse(TouchControls.IsJoystickZone(
-                new Vector2(W * 0.15f, H * 0.85f), W, H, false),
-                "upper-left must dig/place/look");
-            Assert.IsFalse(TouchControls.IsJoystickZone(
-                new Vector2(W * 0.15f, H * 0.75f), W, H, false));
-            Assert.IsFalse(TouchControls.IsJoystickZone(
-                new Vector2(W * 0.5f, H * 0.5f), W, H, false));
-            Assert.IsTrue(TouchControls.IsJoystickZone(
-                new Vector2(W * 0.15f, H * 0.45f), W, H, false),
-                "bottom-left corner is the joystick");
-            Assert.IsTrue(TouchControls.IsJoystickZone(
-                new Vector2(W * 0.85f, H * 0.45f), W, H, true));
-            Assert.IsFalse(TouchControls.IsJoystickZone(
-                new Vector2(W * 0.85f, H * 0.85f), W, H, true));
-            Assert.IsFalse(TouchControls.IsJoystickZone(
-                new Vector2(60f, 700f), 390, 844, false));
-            Assert.IsTrue(TouchControls.IsJoystickZone(
-                new Vector2(60f, 300f), 390, 844, false));
-            // Regression 2026-12-14 (Wade: can't move): natural
-            // portrait thumb start must claim the joystick.
-            Assert.IsTrue(TouchControls.IsJoystickZone(
-                new Vector2(60f, 430f), 390, 844, false),
-                "portrait thumb height is joystick");
+            // Loop 4 round 2 (Wade): no lower-left joystick dead
+            // zone. Move side only decides what a DRAG means;
+            // tap/hold interact works everywhere.
+            Assert.IsTrue(TouchControls.IsMoveSide(
+                new Vector2(W * 0.1f, H * 0.3f), W, false));
+            Assert.IsFalse(TouchControls.IsMoveSide(
+                new Vector2(W * 0.9f, H * 0.3f), W, false));
+            Assert.IsTrue(TouchControls.IsMoveSide(
+                new Vector2(W * 0.9f, H * 0.3f), W, true),
+                "left-handed mirrors move side");
+            Assert.IsFalse(TouchControls.IsMoveSide(
+                new Vector2(W * 0.1f, H * 0.3f), W, true));
+        }
+
+        [Test]
+        public void LowerLeftTapPlacesAfterBuffer()
+        {
+            var pos = new Vector2(W * 0.15f, H * 0.40f);
+            int before = TouchState.PlaceTapCount;
+            Send(S(1, TouchSamplePhase.Began, pos));
+            _now += 0.02f;
+            Send(S(1, TouchSamplePhase.Ended, pos));
+            Assert.AreEqual(before, TouchState.PlaceTapCount,
+                "buffer: not abrupt on release");
+            _now += 0.05f; // 0.07 from touch-down
+            Send();
+            Assert.AreEqual(before, TouchState.PlaceTapCount,
+                "still inside 0.08s buffer");
+            _now += 0.02f; // 0.09 from touch-down
+            Send();
+            Assert.AreEqual(before + 1, TouchState.PlaceTapCount,
+                "places once buffer elapses");
+            Assert.AreEqual(pos, TouchState.PlaceScreenPos);
+            Assert.Less(TouchControls.PlaceBufferSeconds,
+                TouchControls.MineHoldThreshold,
+                "place buffer slightly shorter than dig buffer");
+        }
+
+        [Test]
+        public void LowerLeftHoldDigsThenDragMoves()
+        {
+            var pos = new Vector2(W * 0.15f, H * 0.40f);
+            Send(S(1, TouchSamplePhase.Began, pos));
+            _now += TouchControls.MineHoldThreshold + 0.01f;
+            Send(S(1, TouchSamplePhase.Stationary, pos));
+            Assert.IsTrue(TouchState.Mining,
+                "hold in lower-left digs");
+            Assert.AreEqual(pos, TouchState.MineScreenPos);
+            // Dragging cancels mining, becomes floating joystick.
+            Send(S(1, TouchSamplePhase.Moved, pos + new Vector2(0, 60)));
+            Assert.IsFalse(TouchState.Mining);
+            Assert.IsTrue(_touch.MoveActive);
+            Assert.AreEqual(pos, _touch.JoyOrigin,
+                "joystick base where thumb landed");
+            Assert.Greater(TouchState.MoveAxes.y, 0.5f);
+            Send(S(1, TouchSamplePhase.Ended, pos));
+            Assert.AreEqual(Vector2.zero, TouchState.MoveAxes);
+        }
+
+        [Test]
+        public void FloatingJoystickVectorAndSprint()
+        {
+            Assert.AreEqual(Vector2.zero,
+                TouchControls.JoystickAxes(Vector2.zero, 1f));
+            Vector2 fwd = TouchControls.JoystickAxes(
+                new Vector2(0, TouchControls.JoystickRadiusPx), 1f);
+            Assert.AreEqual(1f, fwd.y, 0.001f, "rim = full forward");
+            Vector2 diag = TouchControls.JoystickAxes(
+                new Vector2(200, 200), 1f);
+            Assert.AreEqual(1f, diag.magnitude, 0.001f,
+                "clamped to unit circle");
+            var pos = new Vector2(W * 0.2f, H * 0.45f);
+            Send(S(1, TouchSamplePhase.Began, pos));
+            Send(S(1, TouchSamplePhase.Moved,
+                   pos + new Vector2(0,
+                       TouchControls.JoystickRadiusPx)));
+            Assert.IsTrue(TouchState.Sprint, "rim forward sprints");
+            Send(S(1, TouchSamplePhase.Ended, pos));
+            Assert.IsFalse(TouchState.Sprint);
+        }
+
+        [Test]
+        public void RightSideDragLooksTapPlaces()
+        {
+            var pos = new Vector2(W * 0.65f, H * 0.55f);
+            TouchState.LookDelta = Vector2.zero;
+            Send(S(1, TouchSamplePhase.Began, pos));
+            Send(S(1, TouchSamplePhase.Moved, pos + new Vector2(30, 0)));
+            Send(S(1, TouchSamplePhase.Moved, pos + new Vector2(60, 0)));
+            Assert.Greater(TouchState.LookDelta.x, 20f, "drag pans");
+            Assert.AreEqual(Vector2.zero, TouchState.MoveAxes,
+                "look drag does not move character");
+            Send(S(1, TouchSamplePhase.Ended, pos));
+            int before = TouchState.PlaceTapCount;
+            Send(S(2, TouchSamplePhase.Began, pos));
+            _now += 0.15f; // past buffer, inside tap window
+            Send(S(2, TouchSamplePhase.Ended, pos));
+            Send();
+            Assert.AreEqual(before + 1, TouchState.PlaceTapCount);
+        }
+
+        [Test]
+        public void SecondFingerInteractsWhileMoving()
+        {
+            var joy = new Vector2(W * 0.18f, H * 0.42f);
+            var tap = new Vector2(W * 0.30f, H * 0.55f);
+            Send(S(1, TouchSamplePhase.Began, joy));
+            Send(S(1, TouchSamplePhase.Moved, joy + new Vector2(0, 60)));
+            Assert.Greater(TouchState.MoveAxes.y, 0.5f);
+            // Second finger hold digs while moving.
+            Send(S(1, TouchSamplePhase.Stationary,
+                   joy + new Vector2(0, 60)),
+                 S(2, TouchSamplePhase.Began, tap));
+            _now += TouchControls.MineHoldThreshold + 0.01f;
+            Send(S(1, TouchSamplePhase.Stationary,
+                   joy + new Vector2(0, 60)),
+                 S(2, TouchSamplePhase.Stationary, tap));
+            Assert.IsTrue(TouchState.Mining,
+                "second finger digs while moving");
+            Assert.Greater(TouchState.MoveAxes.y, 0.5f,
+                "movement continues while digging");
+            Send(S(1, TouchSamplePhase.Stationary,
+                   joy + new Vector2(0, 60)),
+                 S(2, TouchSamplePhase.Ended, tap));
+            // Second finger tap places while moving.
+            int before = TouchState.PlaceTapCount;
+            Send(S(1, TouchSamplePhase.Stationary,
+                   joy + new Vector2(0, 60)),
+                 S(3, TouchSamplePhase.Began, tap));
+            _now += 0.02f;
+            Send(S(1, TouchSamplePhase.Stationary,
+                   joy + new Vector2(0, 60)),
+                 S(3, TouchSamplePhase.Ended, tap));
+            _now += 0.10f;
+            Send(S(1, TouchSamplePhase.Stationary,
+                   joy + new Vector2(0, 60)));
+            Assert.AreEqual(before + 1, TouchState.PlaceTapCount,
+                "second finger places while moving");
+            Send(S(1, TouchSamplePhase.Ended, joy));
+        }
+
+        [Test]
+        public void LeftHandedMirrorDragMovesOnRight()
+        {
+            InputPoller.Settings.leftHanded = true;
+            var pos = new Vector2(W * 0.82f, H * 0.45f);
+            // Buttons mirror too; use a spot clear of them.
+            Send(S(1, TouchSamplePhase.Began, pos));
+            Send(S(1, TouchSamplePhase.Moved, pos + new Vector2(0, 60)));
+            Assert.IsTrue(_touch.MoveActive,
+                "left-handed: right-side drag is the joystick");
+            Assert.Greater(TouchState.MoveAxes.y, 0.5f);
+            Send(S(1, TouchSamplePhase.Ended, pos));
+            InputPoller.Settings.leftHanded = false;
+        }
+
+        [Test]
+        public void HeldBlockOffsetInsideFrustumAllAspects()
+        {
+            // Wade: held block visible at all times. Old fixed
+            // x=0.60 was off-screen in portrait.
+            foreach (float aspect in new[] { 0.46f, 0.75f, 1.0f,
+                                             1.78f, 2.16f })
+            {
+                Vector3 o = BlockInteractor.HeldBlockOffset(aspect);
+                float halfH = Mathf.Tan(37.5f * Mathf.Deg2Rad) * 0.85f;
+                float halfW = halfH * aspect;
+                Assert.Less(Mathf.Abs(o.x), halfW,
+                    $"aspect {aspect}: block centre inside width");
+                Assert.Less(Mathf.Abs(o.y) + 0.10f, halfH,
+                    $"aspect {aspect}: block above bottom edge");
+                Assert.Greater(o.x, 0f, "lower-right");
+                Assert.Greater(o.z, 0f,
+                    "in FRONT of camera (+Z local), not behind");
+                Assert.Less(o.y, 0f, "lower-right");
+            }
         }
 
         [Test]

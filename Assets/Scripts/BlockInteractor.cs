@@ -182,10 +182,11 @@ namespace GoodEnoughCraft
             _heldBlock = new GameObject("HeldBlock");
             _heldBlock.transform.SetParent(_player.Eye.transform, false);
             _heldBlock.transform.localPosition =
-                new Vector3(0.60f, -0.52f, -0.85f);
+                HeldBlockOffset(_player.Eye.aspect);
             _heldBlock.transform.localRotation =
                 Quaternion.Euler(8f, -24f, 0f);
-            _heldBlock.transform.localScale = Vector3.one * 0.30f;
+            _heldBlock.transform.localScale =
+                Vector3.one * HeldBlockScale(_player.Eye.aspect);
             _heldFilter = _heldBlock.AddComponent<MeshFilter>();
             var renderer = _heldBlock.AddComponent<MeshRenderer>();
             Shader shader = Resources.Load<Shader>("GrayboxVertexColor");
@@ -232,8 +233,56 @@ namespace GoodEnoughCraft
             _heldFilter.sharedMesh = _heldMesh;
         }
 
-        public void SetSelectedSlot(int slot) =>
+        public void SetSelectedSlot(int slot)
+        {
             SelectedSlot = Mathf.Clamp(slot, 0, Blocks.Hotbar.Length - 1);
+            // Held block tracks selection immediately (Wade
+            // 2026-12-14: held block visible at all times,
+            // Minecraft-style), not next frame.
+            if (_heldBlock != null) RefreshHeldBlock();
+        }
+
+        // Harness diagnostics: held-block viewmodel state.
+        public bool HeldBlockVisible =>
+            _heldBlock != null && _heldBlock.activeSelf;
+        public int HeldSlot => _heldSlot;
+        public Vector3 HeldBlockLocalPosition =>
+            _heldBlock != null ? _heldBlock.transform.localPosition
+                               : Vector3.zero;
+
+        /// <summary>Aspect-aware held-block offset (Loop 4
+        /// round 2): the old fixed (0.60,-0.52) sat OFF-SCREEN
+        /// in portrait (half-width at z=0.85, FOV 75, aspect
+        /// 0.46 is ~0.30). Clamp inside the frustum at every
+        /// aspect so the held block is always visible,
+        /// lower-right, Minecraft-style.</summary>
+        /// <summary>Held-block scale: constant screen-width
+        /// fraction (~18%) at every aspect; fixed 0.30 was
+        /// huge in portrait, tiny-feeling on desktop.</summary>
+        public static float HeldBlockScale(float aspect)
+        {
+            float halfH = Mathf.Tan(75f * 0.5f * Mathf.Deg2Rad) * 0.85f;
+            float halfW = halfH * Mathf.Max(0.2f, aspect);
+            return Mathf.Clamp(halfW * 0.36f, 0.10f, 0.28f);
+        }
+
+        public static Vector3 HeldBlockOffset(float aspect)
+        {
+            const float z = 0.85f;
+            float halfH = Mathf.Tan(75f * 0.5f * Mathf.Deg2Rad) * z;
+            float halfW = halfH * Mathf.Max(0.2f, aspect);
+            // Lower-right-of-centre: the far corner is crowded
+            // by touch buttons/hotbar/name pill (screenshot
+            // inspection 2026-12-14: corner placement hid the
+            // block behind them in portrait).
+            float x = Mathf.Min(0.42f, halfW * 0.30f);
+            float y = -Mathf.Min(0.26f, halfH * 0.40f);
+            // +z: camera looks along local +Z. The old -0.85
+            // put the held block BEHIND the camera — it never
+            // rendered (found by screenshot inspection,
+            // Loop 4 round 2).
+            return new Vector3(x, y, z);
+        }
 
         private static GameObject BuildOutline(Material material)
         {
@@ -278,6 +327,8 @@ namespace GoodEnoughCraft
 
         private void Update()
         {
+            if (_heldBlock != null)
+                _heldBlock.SetActive(ControlEnabled);
             if (!ControlEnabled)
             {
                 _outline.SetActive(false);
@@ -413,9 +464,13 @@ namespace GoodEnoughCraft
                 float swingAngle = -Mathf.Sin(_swing * Mathf.PI) * 55f;
                 _heldBlock.transform.localRotation =
                     Quaternion.Euler(8f + swingAngle, -24f, 0f);
+                _heldBlock.transform.localScale = Vector3.one *
+                    HeldBlockScale(_player.Eye.aspect);
+                Vector3 heldBase = HeldBlockOffset(_player.Eye.aspect);
                 _heldBlock.transform.localPosition = new Vector3(
-                    0.60f, -0.52f - Mathf.Sin(_swing * Mathf.PI) * 0.08f,
-                    -0.85f);
+                    heldBase.x,
+                    heldBase.y - Mathf.Sin(_swing * Mathf.PI) * 0.08f,
+                    heldBase.z);
             }
 
             // Placing: mouse/key hold repeat, pad one-press, touch tap.

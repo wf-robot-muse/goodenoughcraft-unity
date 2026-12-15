@@ -236,6 +236,34 @@ times are software rendering; iOS feel needs Wade's hands.
 
 Loop 4 round 2 (Wade, 2026-12-14 evening): "I don't like the lower left joystick zone. I want to be able to tap or hold anywhere in my immediate vicinity in front of me to place or dig. I want the joystick controls intuitive. I still want the left joystick to be able to move my character. The right joystick doesn't have problems discerning what I'm trying to do. Placing a block should also come with a buffer like digging a block. It's too abrupt. I need more animation of actions like the Minecraft gameplay. Ask questions." Answers: 5 place buffer slightly shorter than dig buffer; 6 animations stay in Loop 5; 7 held block visible at all times, mimic Minecraft. Then: "Continue with build and deploy of agreed changes in this current loop." Design (defaults confirmed by proceed): floating joystick where thumb lands; tap=place / hold=dig / drag=move anywhere incl. lower-left (no dead zone except hotbar/buttons); small drag threshold; second-finger dig/place while moving; left-handed mirrored; place buffer slightly shorter than dig hold threshold; held block always visible. Pre-push full-test gate + unit testing at all levels (Wade 2026-12-14).
 
+Loop 4 round 2 built 2026-12-14 (awaiting Wade re-test; Loop 5 NOT
+started; animations stay Loop 5 per Wade):
+1. No joystick dead zone: every non-button/hotbar touch starts
+   pending — tap=place, hold still=dig, drag=floating joystick
+   (move side) or look (look side), 14px drag threshold, joystick
+   base+knob circles at thumb landing, rim-forward sprint,
+   second-finger dig/place while moving, left-handed mirrored.
+2. Place buffer 0.08s from touch-down (dig hold 0.12s; slightly
+   shorter per Wade); tap still places reliably.
+3. Held block always visible in game, tracks selection
+   immediately, aspect-aware offset/scale. ROOT CAUSE found by
+   screenshot inspection: held block local z was -0.85 (BEHIND
+   camera, +Z is forward) — it had never rendered; also off-screen
+   in portrait at old x. Fixed + regression test (z>0, frustum).
+Evidence (pre-push full-test gate): EditMode 55/55 (7 new:
+tap/hold/drag state machine, place-buffer timing, joystick
+vector/sprint, second-finger, left-handed mirror, held-block
+frustum); Linux build clean; harness 390x844 + 844x390 full pass
+20 screenshots each inspected (front/no-subtitle, touch HUD with
+joystick circle + held grass block, noon), GEC-R2 lower-left
+tap bufferedDelta=1 immediateDelta=0, hold mining=True (earlier
+run maxProgress=0.92; later runs 0.00 as harness world edits
+persisted), drag-to-joystick axes 0.86, second-finger place=1
+while moving, MOVEPAN posDelta 80.88 yaw 180->211.1, class-wide
+button/hotbar audit, E2E pause-save-quit-continue; 1280x720
+MOVEPAN+R2 passed, harness timed out in llvmpipe software
+rendering after 10 screenshots (not device performance).
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

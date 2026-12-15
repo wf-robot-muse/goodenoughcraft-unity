@@ -264,6 +264,8 @@ button/hotbar audit, E2E pause-save-quit-continue; 1280x720
 MOVEPAN+R2 passed, harness timed out in llvmpipe software
 rendering after 10 screenshots (not device performance).
 
+Loop 4 round 2 re-test (Wade, 2026-12-15): "1. Better 2. Want the place buffer a little longer 3. The block helps but I need it a bit more opaque so I can see through it and it isn't as distracting." Interpretation to confirm: item 3 = more TRANSPARENT (see through it, less distracting). Fix list: 1 joystick/dig-place better (no change); 2 place buffer a little longer (0.08s -> ~0.10s, still shorter than dig 0.12s unless Wade says otherwise); 3 held block more transparent.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

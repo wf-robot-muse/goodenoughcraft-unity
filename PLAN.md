@@ -279,6 +279,8 @@ Loop 5 gate FAILED — no audio (Wade, 2026-12-15): "I'm not hearing any sound a
 
 Loop 5 audio re-test (Wade, 2026-12-15): "Problem was phone on silent. I also don't like the walking footsteps sound. I don't mind the jumping and landing sound." Fix list: remove walking footstep sounds; keep jump/landing sounds. (Silent switch was the immediate cause; baked-WAV + gesture-resume fixes remain correct hardening.)
 
+Loop 5 item added (Wade, 2026-12-15): "My phone also got a little hot testing in both safari and chrome." Performance/thermal optimization item (both iOS browsers — WebGL GPU/CPU load): profile render scale, shadows, SSAO/post, chunk streaming/meshing, particle counts, frame cap; auto tier defaults for phone.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

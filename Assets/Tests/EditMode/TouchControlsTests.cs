@@ -264,15 +264,18 @@ namespace GoodEnoughCraft.Tests
             Send(S(1, TouchSamplePhase.Ended, pos));
             Assert.AreEqual(before, TouchState.PlaceTapCount,
                 "buffer: not abrupt on release");
-            _now += 0.05f; // 0.07 from touch-down
+            _now += 0.07f; // 0.09 from touch-down
             Send();
             Assert.AreEqual(before, TouchState.PlaceTapCount,
-                "still inside 0.08s buffer");
-            _now += 0.02f; // 0.09 from touch-down
+                "still inside 0.10s buffer (Wade 2026-12-15: " +
+                "a little longer than the old 0.08s)");
+            _now += 0.02f; // 0.11 from touch-down
             Send();
             Assert.AreEqual(before + 1, TouchState.PlaceTapCount,
                 "places once buffer elapses");
             Assert.AreEqual(pos, TouchState.PlaceScreenPos);
+            Assert.AreEqual(0.10f, TouchControls.PlaceBufferSeconds,
+                0.001f);
             Assert.Less(TouchControls.PlaceBufferSeconds,
                 TouchControls.MineHoldThreshold,
                 "place buffer slightly shorter than dig buffer");
@@ -416,6 +419,18 @@ namespace GoodEnoughCraft.Tests
                     "in FRONT of camera (+Z local), not behind");
                 Assert.Less(o.y, 0f, "lower-right");
             }
+        }
+
+        [Test]
+        public void HeldBlockTransparentButReadable()
+        {
+            // Wade 2026-12-15: held block more transparent so
+            // he can see through it, less distracting — but it
+            // must stay readable as the selected block.
+            Assert.GreaterOrEqual(BlockInteractor.HeldBlockAlpha,
+                0.55f, "readable");
+            Assert.LessOrEqual(BlockInteractor.HeldBlockAlpha,
+                0.65f, "see-through");
         }
 
         [Test]

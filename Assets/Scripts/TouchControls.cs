@@ -118,9 +118,11 @@ namespace GoodEnoughCraft
         public const float MineHoldThreshold = 0.12f;
         /// <summary>Place buffer (Wade 2026-12-14: placing was
         /// too abrupt, buffer like digging but slightly
-        /// shorter): a tap's block sets this long after
-        /// touch-down, not instantly on release.</summary>
-        public const float PlaceBufferSeconds = 0.08f;
+        /// shorter; 2026-12-15: a little longer, 0.08 -> 0.10,
+        /// still shorter than the 0.12 dig hold): a tap's block
+        /// sets this long after touch-down, not instantly on
+        /// release.</summary>
+        public const float PlaceBufferSeconds = 0.10f;
         /// <summary>Release within this window (no drag) = tap
         /// place, Minecraft-style.</summary>
         public const float TapPlaceWindow = 0.28f;

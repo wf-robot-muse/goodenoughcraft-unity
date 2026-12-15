@@ -212,7 +212,7 @@ namespace GoodEnoughCraft
                 int placeBefore = TouchState.PlaceTapCount;
                 Send(S(40, TouchSamplePhase.Began, ll));
                 Send(S(40, TouchSamplePhase.Ended, ll));
-                // Buffered place: not instant, lands after 0.08s.
+                // Buffered place: not instant, lands after 0.10s.
                 Debug.Log("GEC-R2 lowerleft tap immediateDelta=" +
                     (TouchState.PlaceTapCount - placeBefore));
                 yield return new WaitForSecondsRealtime(0.25f);
@@ -269,6 +269,8 @@ namespace GoodEnoughCraft
                     _app.Interactor.HeldBlockVisible +
                     " heldSlot=" + _app.Interactor.HeldSlot +
                     " selected=" + _app.Interactor.SelectedSlot +
+                    " alpha=" +
+                    _app.Interactor.HeldBlockMaterialAlpha +
                     " localPos=" +
                     _app.Interactor.HeldBlockLocalPosition);
                 player.RestoreState(player.transform.position,

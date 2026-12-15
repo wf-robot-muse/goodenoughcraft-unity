@@ -26,6 +26,12 @@ namespace GoodEnoughCraft
         public const float BreakDelaySeconds = 0.05f;
         /// <summary>Held place repeat (was 0.22s).</summary>
         public const float PlaceRepeatSeconds = 0.18f;
+        /// <summary>Held-block opacity (Wade 2026-12-15: block
+        /// helps but make it more transparent so he can see
+        /// through it and it is less distracting). 0.60 keeps
+        /// the selected block readable while the world shows
+        /// through.</summary>
+        public const float HeldBlockAlpha = 0.60f;
 
         private int _hotbarTapSeen;
         private int _placeTapSeen;
@@ -59,6 +65,7 @@ namespace GoodEnoughCraft
         private GameObject _heldBlock;
         private MeshFilter _heldFilter;
         private Mesh _heldMesh;
+        private Material _heldMaterial;
         private int _heldSlot = -1;
         private float _swing; // 0..1 place/mine swing animation
 
@@ -101,6 +108,7 @@ namespace GoodEnoughCraft
             if (_highlightMaterial != null) Destroy(_highlightMaterial);
             if (_crackStageMaterial != null) Destroy(_crackStageMaterial);
             if (_heldMesh != null) Destroy(_heldMesh);
+            if (_heldMaterial != null) Destroy(_heldMaterial);
             if (_crackStages != null)
                 foreach (Texture2D tex in _crackStages)
                     if (tex != null) Destroy(tex);
@@ -190,9 +198,24 @@ namespace GoodEnoughCraft
             _heldFilter = _heldBlock.AddComponent<MeshFilter>();
             var renderer = _heldBlock.AddComponent<MeshRenderer>();
             Shader shader = Resources.Load<Shader>("GrayboxVertexColor");
-            var material = new Material(shader);
+            var material = new Material(shader) { name = "HeldBlock" };
             Texture2D atlas = Resources.Load<Texture2D>("atlas");
             if (atlas != null) material.mainTexture = atlas;
+            // Transparent viewmodel (Wade 2026-12-15): same
+            // blend setup as water, queue AFTER water (3000)
+            // and highlight/crack (3001) so the held block
+            // composites over them without sorting artifacts;
+            // ZWrite off so its own faces don't self-occlude
+            // the blend, depth test still on vs the world.
+            material.SetFloat("_Alpha", HeldBlockAlpha);
+            material.SetFloat("_SrcBlend",
+                (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend",
+                (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetFloat("_CastShadow", 0f);
+            material.renderQueue = 3002;
+            _heldMaterial = material;
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode =
                 UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -246,6 +269,9 @@ namespace GoodEnoughCraft
         public bool HeldBlockVisible =>
             _heldBlock != null && _heldBlock.activeSelf;
         public int HeldSlot => _heldSlot;
+        public float HeldBlockMaterialAlpha =>
+            _heldMaterial != null ? _heldMaterial.GetFloat("_Alpha")
+                                  : -1f;
         public Vector3 HeldBlockLocalPosition =>
             _heldBlock != null ? _heldBlock.transform.localPosition
                                : Vector3.zero;

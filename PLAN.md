@@ -234,6 +234,8 @@ pause-save-quit-continue pass both orientations; screenshots inspected.
 Mouse/gamepad look share the same SmoothLook target path. Headless frame
 times are software rendering; iOS feel needs Wade's hands.
 
+Loop 4 round 2 (Wade, 2026-12-14 evening): "I don't like the lower left joystick zone. I want to be able to tap or hold anywhere in my immediate vicinity in front of me to place or dig. I want the joystick controls intuitive. I still want the left joystick to be able to move my character. The right joystick doesn't have problems discerning what I'm trying to do. Placing a block should also come with a buffer like digging a block. It's too abrupt. I need more animation of actions like the Minecraft gameplay. Ask questions." Answers: 5 place buffer slightly shorter than dig buffer; 6 animations stay in Loop 5; 7 held block visible at all times, mimic Minecraft. Then: "Continue with build and deploy of agreed changes in this current loop." Design (defaults confirmed by proceed): floating joystick where thumb lands; tap=place / hold=dig / drag=move anywhere incl. lower-left (no dead zone except hotbar/buttons); small drag threshold; second-finger dig/place while moving; left-handed mirrored; place buffer slightly shorter than dig hold threshold; held block always visible. Pre-push full-test gate + unit testing at all levels (Wade 2026-12-14).
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

@@ -268,6 +268,8 @@ Loop 4 round 2 re-test (Wade, 2026-12-15): "1. Better 2. Want the place buffer a
 
 Loop 4 round 3 (built 2026-12-15): place buffer 0.08 -> 0.10s (still shorter than dig hold 0.12s); held block alpha 0.60 transparent (SrcAlpha blend, ZWrite off, renderQueue 3002 after water 3000 / highlight+crack 3001), see-through, still readable. Evidence pre-push: EditMode 56/56 (updated buffer timing test, new held-alpha test); Linux build clean; harness 844x390 + 390x844 full pass 20 screenshots each inspected before/after (held block translucent, world visible through, no sorting artifacts), GEC-R2 lower-left tap immediateDelta=0 bufferedDelta=1, hold mining, drag-to-joystick, second-finger place, heldblock alpha=0.6, MOVEPAN posDelta 80.88 yaw 180->211.1, class-wide audit, E2E pause-save-quit-continue; 1280x720 MOVEPAN+R2+alpha passed, 10 screenshots, harness timed out in llvmpipe software rendering (not device performance).
 
+Loop 4 SIGNED OFF (Wade, 2026-12-15): "Loop 4 signed off — start Loop 5." Loop 5 Juice + Audio started same day.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

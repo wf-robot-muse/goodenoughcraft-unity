@@ -291,6 +291,8 @@ CI recovery 2026-12-15: Unity CI run 49672324337 (90eafa9) test/Linux/Windows/We
 
 Loop 5 fix re-test (Wade, 2026-12-16): "Better. One item in particular, movement is too fast and too sensitive. Both movement and panning." Item: reduce movement speed + joystick sensitivity and look/pan sensitivity (touch; check desktop mouse sensitivity parity). Current Godot-parity constants walk 6 / sprint 10 / fly 22.
 
+BENCHMARK CHANGE (Wade, 2026-12-16): "Make it match Minecraft. Stop with the Godot parity. The benchmark is Minecraft itself." Godot parity is no longer the target for feel/constants; Minecraft behavior is. Movement/pan round: walk 4.3, sprint 5.6, fly ~11, touch pan ~0.09 deg/px, mouse default 0.09, joystick low-end curve softened.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

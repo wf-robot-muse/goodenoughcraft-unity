@@ -289,6 +289,8 @@ Evidence: EditMode 70/70 (3 new); Linux build clean 0 errors; harness 844x390 + 
 
 CI recovery 2026-12-15: Unity CI run 49672324337 (90eafa9) test/Linux/Windows/WebGL green, Android failed resolving Gradle plugin com.android.application:9.1.1 — no workflow/Gradle/plugin config changed in 90eafa9 and same plugin resolved in all prior runs; judged transient repository resolution failure. Full CI retriggered via this PLAN push (re-run-failed-jobs needs signed-in browser/admin API).
 
+Loop 5 fix re-test (Wade, 2026-12-16): "Better. One item in particular, movement is too fast and too sensitive. Both movement and panning." Item: reduce movement speed + joystick sensitivity and look/pan sensitivity (touch; check desktop mouse sensitivity parity). Current Godot-parity constants walk 6 / sprint 10 / fly 22.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

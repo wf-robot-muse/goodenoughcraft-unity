@@ -130,7 +130,9 @@ namespace GoodEnoughCraft
         public bool autoJumpSet;
         public bool autoJump;
         public string targetMarking = "auto"; // auto|outline|highlight|off
-        public float mouseSensitivity = 0.12f; // degrees per pixel
+        public const float DefaultMouseSensitivity = 0.09f;
+        public bool mouseSensitivitySet;
+        public float mouseSensitivity = DefaultMouseSensitivity; // degrees per pixel
         public List<BindingEntry> bindings = new List<BindingEntry>();
 
         public bool AutoJumpEffective(bool touchAvailable) =>
@@ -153,7 +155,13 @@ namespace GoodEnoughCraft
             menuTextScale = Clamp(menuTextScale, 0.7f, 1.6f, 1f);
             hotbarScale = Clamp(hotbarScale, 0.7f, 1.6f, 1f);
             hotbarTextScale = Clamp(hotbarTextScale, 0.7f, 1.6f, 1f);
-            mouseSensitivity = Clamp(mouseSensitivity, 0.03f, 0.4f, 0.12f);
+            // Migration (2026-12-16): saves predating the flag
+            // carry the old 0.12 default; adopt the new lower
+            // default unless the user set it via the slider.
+            if (!mouseSensitivitySet)
+                mouseSensitivity = DefaultMouseSensitivity;
+            mouseSensitivity = Clamp(mouseSensitivity, 0.03f, 0.4f,
+                                     DefaultMouseSensitivity);
             syncFolder = Cap(syncFolder, 1024);
             if (musicStyle != "meadow" && musicStyle != "pines" &&
                 musicStyle != "shore" && musicStyle != "custom" &&

@@ -1077,7 +1077,7 @@ namespace GoodEnoughCraft
                         });
                     MakeSlider(page, "Mouse sensitivity", s.mouseSensitivity,
                         0.03f, 0.4f,
-                        v => { s.mouseSensitivity = v; _app.SaveSettings(); },
+                        v => { s.mouseSensitivitySet = true; s.mouseSensitivity = v; _app.SaveSettings(); },
                         v => v.ToString("0.00"));
                     _lastPadLabel = Label(page,
                         "Last gamepad input: " + InputPoller.LastGamepadInput,

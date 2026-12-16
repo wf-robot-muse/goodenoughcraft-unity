@@ -22,14 +22,14 @@ namespace GoodEnoughCraft.Tests
             Assert.AreEqual(1f, settings.musicVolume);
             Assert.AreEqual(0f, settings.sfxVolume);
             Assert.AreEqual(1.6f, settings.menuTextScale);
-            Assert.AreEqual(0.12f, settings.mouseSensitivity);
+            Assert.AreEqual(0.09f, settings.mouseSensitivity);
             Assert.AreEqual("meadow", settings.musicStyle);
             Assert.AreEqual("auto", settings.targetMarking);
             Assert.AreEqual(1024, settings.syncFolder.Length);
         }
 
         [Test]
-        public void DefaultsMatchGodotParity()
+        public void DefaultsMatchBenchmark()
         {
             var settings = new GameSettings();
             Assert.AreEqual(0.7f, settings.musicVolume);

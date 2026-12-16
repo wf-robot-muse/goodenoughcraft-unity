@@ -4,23 +4,26 @@ using UnityEngine.InputSystem;
 namespace GoodEnoughCraft
 {
     /// <summary>
-    /// First-person controller with Godot parity constants
-    /// (scripts/player.gd): walk 6, sprint 10, fly 22, jump 8.6,
-    /// gravity 28, max fall 45, swim 0.55x. Input comes through the
+    /// First-person controller with MINECRAFT benchmark constants
+    /// (Wade 2026-12-16: "The benchmark is Minecraft itself"):
+    /// walk 4.317, sprint 5.612, fly 10.79 (sprint-fly 2x),
+    /// jump height 1.2522 blocks, swim ~2.2 surface. Input
+    /// comes through the
     /// remappable Bindings table (keyboard/mouse/gamepad) plus the
     /// touch layer state. Pointer lock on click for mouse play;
     /// gamepad/touch play never requires pointer lock.
     /// </summary>
     public sealed class PlayerController : MonoBehaviour
     {
-        public const float WalkSpeed = 6.0f;
-        public const float SprintSpeed = 10.0f;
-        public const float FlySpeed = 22.0f;
-        public const float JumpVelocity = 8.6f;
+        public const float WalkSpeed = 4.317f; // Minecraft walk
+        public const float SprintSpeed = 5.612f; // Minecraft sprint
+        public const float FlySpeed = 10.79f; // Minecraft creative fly
+        public const float JumpVelocity = 8.37f; // v^2/2g = 1.25 blocks at g=28 (Minecraft 1.2522)
         public const float Gravity = 28.0f;
         public const float MaxFallSpeed = 45.0f;
-        public const float Reach = 8.0f;
+        public const float Reach = 8.0f; // Bedrock touch creative is 11.5; kept, flagged to Wade
         public const float EyeHeight = 1.62f;
+        public const float TouchSensitivity = 0.09f; // deg/px (was 0.14, Wade: panning too sensitive)
 
         public Camera Eye { get; private set; }
         public bool Flying { get; private set; }
@@ -259,7 +262,7 @@ namespace GoodEnoughCraft
             if (PointerLocked && mouse != null)
             {
                 Vector2 delta = mouse.delta.ReadValue();
-                float sens = settings != null ? settings.mouseSensitivity : 0.12f;
+                float sens = settings != null ? settings.mouseSensitivity : GameSettings.DefaultMouseSensitivity;
                 _targetYaw += delta.x * sens;
                 _targetPitch = Mathf.Clamp(
                     _targetPitch - delta.y * sens, -89f, 89f);
@@ -269,7 +272,7 @@ namespace GoodEnoughCraft
             _targetPitch = Mathf.Clamp(_targetPitch - padLook.y, -89f, 89f);
             if (TouchState.LookDelta != Vector2.zero)
             {
-                const float touchSens = 0.14f;
+                const float touchSens = TouchSensitivity;
                 _targetYaw += TouchState.LookDelta.x * touchSens;
                 _targetPitch = Mathf.Clamp(
                     _targetPitch - TouchState.LookDelta.y * touchSens,
@@ -314,9 +317,9 @@ namespace GoodEnoughCraft
             if (Flying)
             {
                 // Smooth flight: accelerate/damp toward the target
-                // velocity instead of instant start/stop at 22 m/s
+                // velocity instead of instant start/stop
                 // (Loop 3 gate: "flying physics is poor").
-                float flySpeed = sprint ? FlySpeed * 1.6f : FlySpeed;
+                float flySpeed = sprint ? FlySpeed * 2f : FlySpeed; // Minecraft sprint-fly = 2x
                 float vertical = (flyUp ? 1f : 0f) - (flyDown ? 1f : 0f);
                 Vector3 target = wish * flySpeed +
                                  Vector3.up * (vertical * flySpeed * 0.75f);
@@ -328,7 +331,7 @@ namespace GoodEnoughCraft
             {
                 bool inWater = InWater();
                 float speed = sprint ? SprintSpeed : WalkSpeed;
-                if (inWater) speed *= 0.55f; // Godot parity
+                if (inWater) speed *= 0.51f; // Minecraft surface swim ~2.2 (4.317*0.51)
                 // Grounded: snappy but not instant. Air: limited
                 // authority so jumps keep their arc.
                 float lambda = _controller.isGrounded ? 16f

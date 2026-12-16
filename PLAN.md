@@ -293,6 +293,8 @@ Loop 5 fix re-test (Wade, 2026-12-16): "Better. One item in particular, movement
 
 BENCHMARK CHANGE (Wade, 2026-12-16): "Make it match Minecraft. Stop with the Godot parity. The benchmark is Minecraft itself." Godot parity is no longer the target for feel/constants; Minecraft behavior is. Movement/pan round: walk 4.3, sprint 5.6, fly ~11, touch pan ~0.09 deg/px, mouse default 0.09, joystick low-end curve softened.
 
+Movement/pan Minecraft-match round (2026-12-16, verified vs Minecraft Wiki player/transportation): walk 6→4.317, sprint 10→5.612 (130%), fly 22→10.79, sprint-fly 1.6x→2x (21.58), touch pan 0.14→0.09 deg/px, mouse default 0.12→0.09 (old saves migrate unless slider-set, new mouseSensitivitySet flag), joystick curve magnitude^1.4 (rim full, sprint on raw deflection >0.92). Audit: jump 8.6→8.37 (height 1.32→1.25 blocks, Minecraft 1.2522, gravity 28 kept); swim 0.55x→0.51x (surface ~2.2); reach 8 KEPT and flagged (Java creative 5, Bedrock touch creative 11.5 — touch dig/place anywhere relies on it, Wade decides); eye height 1.62 = Minecraft; accel damp lambda 16 grounded kept (near-instant like Minecraft friction model); max fall 45 kept (Minecraft terminal ~78, lower is safer for streaming). Evidence pre-push: EditMode 76/76 (6 new MovementTests), Linux build clean, harness 844x390+390x844 exit 0, 23 screenshots each inspected, MOVEPAN posDelta 57.71/11.27 (was 80.9), yaw 180→200 pitch 35→45 (222px*0.09), settings-controls screenshot slider 0.09, button class audit pressFx=count, E2E pause/save/quit/continue pass.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

@@ -140,14 +140,26 @@ namespace GoodEnoughCraft
         public static bool IsMoveSide(Vector2 pos, int w, bool left) =>
             left ? pos.x > w * 0.5f : pos.x < w * 0.5f;
 
-        /// <summary>Joystick axes from drag offset: deadzone-free
-        /// linear to rim, clamped to unit circle.</summary>
+        /// <summary>Joystick axes from drag offset: clamped to
+        /// unit circle, low-end response softened (magnitude^1.4,
+        /// Wade 2026-12-16 movement too sensitive) so small
+        /// deflections give fine control; rim stays full speed
+        /// (sprint check uses axes.y at rim = 1).</summary>
         public static Vector2 JoystickAxes(Vector2 delta, float scale)
         {
             Vector2 axes = delta / (JoystickRadiusPx * scale);
-            if (axes.magnitude > 1f) axes.Normalize();
+            float mag = axes.magnitude;
+            if (mag > 1f) { axes.Normalize(); mag = 1f; }
+            if (mag > 0.0001f)
+                axes *= Mathf.Pow(mag, 0.4f); // mag -> mag^1.4
             return axes;
         }
+
+        /// <summary>Sprint at forward rim, judged on RAW
+        /// deflection so the softened curve does not move the
+        /// sprint threshold.</summary>
+        public static bool JoystickSprint(Vector2 delta, float scale) =>
+            delta.y / (JoystickRadiusPx * scale) > 0.92f;
 
         private bool LeftHanded =>
             InputPoller.Settings != null && InputPoller.Settings.leftHanded;
@@ -450,10 +462,9 @@ namespace GoodEnoughCraft
             // Floating joystick axes from drag offset.
             if (_moveTouch != null)
             {
-                Vector2 axes = JoystickAxes(
-                    _moveTouch.Last - _moveTouch.Start, Scale);
-                TouchState.MoveAxes = axes;
-                TouchState.Sprint = axes.y > 0.92f;
+                Vector2 delta = _moveTouch.Last - _moveTouch.Start;
+                TouchState.MoveAxes = JoystickAxes(delta, Scale);
+                TouchState.Sprint = JoystickSprint(delta, Scale);
             }
             else
             {

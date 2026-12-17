@@ -340,6 +340,8 @@ Loop 6 decisions build (2026-12-17; Wade: signing like Godot, he never handles s
 - (f) Flashlight shadow-casting spotlight (URP additional-light shadow attenuation in voxel shader; high 1024/balanced 512/low off) + snow albedo darkened (208->172 base) so noon not blown.
 Evidence pre-push: EditMode 107/107 (5 new Loop6DecisionsTests); Linux build clean.
 
+Signing secrets added to repo by Robot 2026-12-17 (WINDOWS_CERT_PASSWORD, ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) — Wade handled no secrets, same as Godot. CI retriggered to prove signing.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

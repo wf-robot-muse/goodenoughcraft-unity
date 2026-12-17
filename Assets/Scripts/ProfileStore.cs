@@ -57,11 +57,23 @@ namespace GoodEnoughCraft
             foreach (char c in raw.Trim())
             {
                 if (char.IsControl(c)) continue;
+                // Never split a surrogate pair at the cap.
+                if (sb.Length >= MaxNameLength - 1 &&
+                    char.IsHighSurrogate(c)) break;
                 sb.Append(c);
                 if (sb.Length >= MaxNameLength) break;
             }
             string name = sb.ToString().Trim();
             return name.Length == 0 ? fallback : name;
+        }
+
+        /// <summary>Cap text without splitting a surrogate pair.</summary>
+        public static string CapText(string s, int max)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length <= max) return s ?? "";
+            int len = max;
+            if (char.IsHighSurrogate(s[len - 1])) len--;
+            return s.Substring(0, len);
         }
 
         public static bool IsSafeId(string id)
@@ -107,7 +119,7 @@ namespace GoodEnoughCraft
         public static int ParseSeed(string raw, out string seedText)
         {
             seedText = (raw ?? "").Trim();
-            if (seedText.Length > 64) seedText = seedText.Substring(0, 64);
+            seedText = CapText(seedText, 64);
             if (seedText.Length == 0)
             {
                 seedText = TerrainGenerator.Seed.ToString();
@@ -255,9 +267,11 @@ namespace GoodEnoughCraft
             ProfileList list = LoadJson<ProfileList>(ProfilesPath);
             var result = new List<ProfileInfo>();
             if (list?.profiles == null) return result;
+            var seen = new HashSet<string>();
             foreach (ProfileInfo p in list.profiles)
             {
-                if (p == null || !IsSafeId(p.id)) continue;
+                if (p == null || !IsSafeId(p.id) || !seen.Add(p.id))
+                    continue;
                 p.name = CleanDisplayName(p.name, "Profile");
                 result.Add(p);
                 if (result.Count >= 1000) break;
@@ -323,12 +337,13 @@ namespace GoodEnoughCraft
             WorldList list = LoadJson<WorldList>(
                 Path.Combine(UserDir(userId), "worlds.json"));
             if (list?.worlds == null) return result;
+            var seen = new HashSet<string>();
             foreach (WorldInfo w in list.worlds)
             {
-                if (w == null || !IsSafeId(w.id)) continue;
+                if (w == null || !IsSafeId(w.id) || !seen.Add(w.id))
+                    continue;
                 w.name = CleanDisplayName(w.name, "World");
-                w.seedText = (w.seedText ?? "").Length > 64
-                    ? w.seedText.Substring(0, 64) : w.seedText ?? "";
+                w.seedText = CapText(w.seedText ?? "", 64);
                 result.Add(w);
                 if (result.Count >= 1000) break;
             }
@@ -552,6 +567,9 @@ namespace GoodEnoughCraft
         /// Load a slot. Missing files = fresh slot (empty data, no
         /// error). Corrupt files = empty data + LastError set; never throws.
         /// </summary>
+        private static bool Finite(float v) =>
+            !float.IsNaN(v) && !float.IsInfinity(v);
+
         public SlotSaveData LoadSlot(string userId, string worldId, string slot)
         {
             var data = new SlotSaveData();
@@ -590,11 +608,11 @@ namespace GoodEnoughCraft
                     Math.Abs(player.z) > 1000000 || player.y < -64 ||
                     player.y > TerrainGenerator.WorldHeight + 64)
                     player.hasState = false;
-                player.yaw = float.IsNaN(player.yaw) ? 0f : player.yaw;
-                player.pitch = float.IsNaN(player.pitch)
-                    ? 0f : Math.Max(-89f, Math.Min(89f, player.pitch));
-                player.timeOfDay = float.IsNaN(player.timeOfDay)
-                    ? 0.5f : Math.Max(0f, Math.Min(1f, player.timeOfDay));
+                player.yaw = Finite(player.yaw) ? player.yaw % 360f : 0f;
+                player.pitch = Finite(player.pitch)
+                    ? Math.Max(-89f, Math.Min(89f, player.pitch)) : 0f;
+                player.timeOfDay = Finite(player.timeOfDay)
+                    ? Math.Max(0f, Math.Min(1f, player.timeOfDay)) : 0.5f;
                 data.Player = player;
             }
             return data;
@@ -651,7 +669,10 @@ namespace GoodEnoughCraft
                             {
                                 string rel = file.Substring(baseDir.Length + 1)
                                                  .Replace('\\', '/');
-                                if (rel.EndsWith(".tmp")) continue;
+                                // Only files import accepts: a
+                                // quarantined .corrupt-* file in the
+                                // zip made our own export unimportable.
+                                if (!IsAllowedImportPath(rel)) continue;
                                 WriteEntry(zip, rel, File.ReadAllBytes(file));
                             }
                     }
@@ -755,6 +776,13 @@ namespace GoodEnoughCraft
                     }
                     ExportManifest manifest = JsonUtility.FromJson<ExportManifest>(
                         Encoding.UTF8.GetString(manifestBytes));
+                    if (manifest != null &&
+                        manifest.version > SaveFormatVersion)
+                    {
+                        LastError = "Import was made by a newer version " +
+                                    "of GoodEnoughCraft.";
+                        return null;
+                    }
                     if (manifest == null ||
                         manifest.format != "goodenoughcraft-profile")
                     {

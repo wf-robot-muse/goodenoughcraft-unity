@@ -164,17 +164,41 @@ namespace GoodEnoughCraft
             return result;
         }
 
-        /// <summary>Rebind one action to a single captured spec.</summary>
-        public static void Rebind(GameSettings settings, string action, string spec)
+        /// <summary>Action already using a spec, or null. A spec
+        /// bound to two actions fires both (e.g. jump+forward on
+        /// one key) and can strand pause; rebinds that collide
+        /// are rejected instead.</summary>
+        public static string ConflictingAction(GameSettings settings,
+                                               string action, string spec)
         {
-            if (settings == null || !IsKnownAction(action) || !IsValidSpec(spec))
-                return;
+            foreach ((string id, string _) in Actions)
+            {
+                if (id == action) continue;
+                // Intentional default sharing: Space = jump and
+                // fly-up (context decides).
+                if ((action == "jump" && id == "fly_up") ||
+                    (action == "fly_up" && id == "jump")) continue;
+                if (EffectiveSpecs(settings, id).Contains(spec))
+                    return id;
+            }
+            return null;
+        }
+
+        /// <summary>Rebind one action to a single captured spec.
+        /// Returns false when rejected (invalid or conflicting).</summary>
+        public static bool Rebind(GameSettings settings, string action, string spec)
+        {
+            if (settings == null || !IsKnownAction(action) ||
+                !IsValidSpec(spec) ||
+                ConflictingAction(settings, action, spec) != null)
+                return false;
             settings.bindings.RemoveAll(e => e == null || e.action == action);
             settings.bindings.Add(new BindingEntry
             {
                 action = action,
                 specs = new List<string> { spec },
             });
+            return true;
         }
 
         public static void ResetAll(GameSettings settings)

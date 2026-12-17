@@ -1437,7 +1437,9 @@ namespace GoodEnoughCraft
             GameObject bottom = Row(column.transform, 4);
             MakeButton(bottom.transform, "Space", () =>
             {
-                if (_oskTarget != null) _oskTarget.text += " ";
+                if (_oskTarget != null &&
+                    _oskTarget.text.Length < _oskTarget.characterLimit)
+                    _oskTarget.text += " ";
             }, 18, 56);
             MakeButton(bottom.transform, "Backspace", () =>
             {
@@ -1588,9 +1590,15 @@ namespace GoodEnoughCraft
                 {
                     if (spec != "key:Escape")
                     {
-                        Bindings.Rebind(_app.Settings, _rebindAction, spec);
-                        InputPoller.InvalidateCache();
-                        _app.SaveSettings();
+                        if (Bindings.Rebind(_app.Settings,
+                                            _rebindAction, spec))
+                        {
+                            InputPoller.InvalidateCache();
+                            _app.SaveSettings();
+                        }
+                        else
+                            Toast("That input is already used by " +
+                                  "another action.");
                     }
                     _rebindAction = null;
                     CloseDialog();

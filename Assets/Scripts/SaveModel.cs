@@ -150,8 +150,14 @@ namespace GoodEnoughCraft
             return v < lo ? lo : v > hi ? hi : v;
         }
 
-        private static string Cap(string s, int max) =>
-            string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s.Substring(0, max);
+        private static string Cap(string s, int max)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length <= max)
+                return s ?? "";
+            int len = max;
+            if (char.IsHighSurrogate(s[len - 1])) len--;
+            return s.Substring(0, len);
+        }
 
         /// <summary>Clamp/whitelist every field; loaded data is untrusted.</summary>
         public void Validate()

@@ -313,6 +313,22 @@ Evidence pre-push: EditMode 93/93 (7 net new: dig times per class, stone progres
 
 Loop 5 SIGNED OFF (Wade, 2026-12-17): "Better." then "Loop 5 signed off — start Loop 6" after intentional-digging build. Loop 6 Broken-Check + Handoff started.
 
+Loop 6 broken-check pass (2026-12-17, adversarial audit of persistence/input/bindings/audio/player; awaiting Wade gate):
+FIXED (each with BrokenCheckTests regression):
+1. [med] Export included quarantined .corrupt-* files that import then rejected — own export unimportable. Export now writes only import-allowlisted paths.
+2. [med] Player yaw/pitch/timeOfDay Infinity (1e999 in JSON) survived load validation — now finite-checked, yaw wrapped.
+3. [med] Rebind allowed one input on two actions (both fire; could strand pause) — conflicting rebinds rejected with toast; intentional Space jump/fly-up sharing exempt.
+4. [low] Duplicate profile/world IDs in index files listed twice — deduped first-wins.
+5. [low] Name/settings caps could split surrogate pairs (emoji at boundary) — surrogate-safe caps.
+6. [low] Future-format profile import accepted blindly — version > current rejected with clear error.
+7. [low] My Music: no file-size cap (multi-GB = OOM), paths with #/? broke file:// URL — 200 MB cap + proper file URI.
+8. [low] On-screen keyboard Space bypassed character limit — class-wide limit check.
+9. [low] Unbounded fly-up lost world/float precision — soft ceiling WorldHeight+32.
+Verified already-sound (existing tests + audit): corrupt save quarantine, zip traversal/oversize caps, settings NaN/huge clamps, slot reserved-name/case handling, fall-out-of-world respawn, pause/background/quit autosave, streaming budget + chunk unload radius, particle/voice caps, fresh-install defaults.
+DEFERRED — need Wade signoff: (a) Windows code-signing not wired in CI (standing self-signed cert pattern; SmartScreen warnings until wired); (b) Android uses Unity debug keystore — release keystore decision (new vs reuse Godot); (c) reach 8 vs Minecraft (Java creative 5 / Bedrock touch 11.5); (d) horizontal travel unbounded (float precision past ~100k blocks; save validation caps at 1M); (e) desktop/Android import + My Music are typed paths, not native pickers; WebGL My Music falls back to Meadow Light; (f) flashlight casts no shadow; spawn biome snow bright at noon.
+Handoff prep: version 0.1.0 consistent (bundleVersion, ProfileStore.GameVersion, README); CI matrix Linux/Windows/WebGL/Android artifacts; NO release tag/publish until Wade gate signoff.
+Evidence pre-push: EditMode 102/102 (9 new BrokenCheckTests); Linux build clean 0 errors; harness 844x390 exit 0, 24 screenshots inspected (front/settings-controls sliders 0.09+0.06/game-touch), MOVEPAN posDelta 12.61, DRIFT protected, DIG brokenDelta=1 sweepExtra=0, E2E pause/save/quit/continue pass; 390x844 exit 0, 23 screenshots, front inspected, DRIFT/E2E pass, dig delta 0 = known persisted-world artifact. Headless frame times software rendering, not device perf.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

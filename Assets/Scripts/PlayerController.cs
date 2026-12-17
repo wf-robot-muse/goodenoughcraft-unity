@@ -23,6 +23,8 @@ namespace GoodEnoughCraft
         public const float MaxFallSpeed = 45.0f;
         public const float Reach = 8.0f; // Bedrock touch creative is 11.5; kept, flagged to Wade
         public const float EyeHeight = 1.62f;
+        public const float MaxFlyHeight =
+            TerrainGenerator.WorldHeight + 32f;
         public const float TouchSensitivity = GameSettings.DefaultTouchSensitivity; // 0.06 deg/px default (was 0.14, then 0.09; Wade 2026-12-17 still too sensitive, now slider-adjustable)
 
         public Camera Eye { get; private set; }
@@ -416,6 +418,15 @@ namespace GoodEnoughCraft
                 new Vector3(0f, EyeHeight - _landDip, 0f);
 
             if (transform.position.y < -8f) Respawn();
+            // Soft ceiling: unbounded fly-up loses the world and
+            // float precision; cap above build height.
+            if (transform.position.y > MaxFlyHeight)
+            {
+                Vector3 p = transform.position;
+                p.y = MaxFlyHeight;
+                transform.position = p;
+                if (_verticalVelocity > 0f) _verticalVelocity = 0f;
+            }
             if (FlashlightOn) UpdateFlashlightGlobals();
         }
 

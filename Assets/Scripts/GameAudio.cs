@@ -264,12 +264,19 @@ namespace GoodEnoughCraft
             {
                 string path = files[_customIndex % files.Count];
                 AudioType type = AudioTypeFor(path);
-                if (type == AudioType.UNKNOWN || !File.Exists(path))
+                // Cap size (a multi-GB "song" would OOM the
+                // player) and build a proper file URI so paths
+                // containing # or ? still load.
+                if (type == AudioType.UNKNOWN || !File.Exists(path) ||
+                    new FileInfo(path).Length > 200L * 1024 * 1024)
                 {
                     _customIndex++;
                     continue;
                 }
-                string url = "file://" + path.Replace("\\", "/");
+                string url;
+                try { url = new System.Uri(
+                          Path.GetFullPath(path)).AbsoluteUri; }
+                catch { _customIndex++; continue; }
                 using (UnityWebRequest req =
                        UnityWebRequestMultimedia.GetAudioClip(url, type))
                 {

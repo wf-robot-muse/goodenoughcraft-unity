@@ -32,6 +32,8 @@ namespace GoodEnoughCraft
             public bool Ssao;
             public bool SsaoDownsample;
             public bool Bloom;
+            public bool FlashlightShadow;
+            public int FlashlightShadowResolution;
             public float StreamingBudgetMs;
             public int StreamingMaxBuilds;
             public float ParticleScale;
@@ -48,6 +50,8 @@ namespace GoodEnoughCraft
                         ShadowDistance = 110f, Msaa = 4,
                         RenderScale = 1f, Ssao = true,
                         SsaoDownsample = false, Bloom = true,
+                        FlashlightShadow = true,
+                        FlashlightShadowResolution = 1024,
                         StreamingBudgetMs = 4f, StreamingMaxBuilds = 4,
                         ParticleScale = 1f,
                     };
@@ -58,6 +62,8 @@ namespace GoodEnoughCraft
                         ShadowDistance = 55f, Msaa = 1,
                         RenderScale = 0.75f, Ssao = false,
                         SsaoDownsample = true, Bloom = false,
+                        FlashlightShadow = false,
+                        FlashlightShadowResolution = 256,
                         StreamingBudgetMs = 2f, StreamingMaxBuilds = 1,
                         ParticleScale = 0.4f,
                     };
@@ -68,6 +74,8 @@ namespace GoodEnoughCraft
                         ShadowDistance = 60f, Msaa = 1,
                         RenderScale = 0.80f, Ssao = true,
                         SsaoDownsample = true, Bloom = false,
+                        FlashlightShadow = true,
+                        FlashlightShadowResolution = 512,
                         StreamingBudgetMs = 2.5f,
                         StreamingMaxBuilds = 2, ParticleScale = 0.6f,
                     };
@@ -112,6 +120,11 @@ namespace GoodEnoughCraft
                     Input.touchSupported, Screen.width, Screen.height,
                     Screen.dpi);
 
+        /// <summary>Flashlight shadow gate for the current tier
+        /// (low = off, phone-heat protection).</summary>
+        public static bool FlashlightShadowsEnabled { get; private set; }
+            = true;
+
         public static void Apply(GameSettings settings, Light sun)
         {
             string tier = EffectiveTier(settings);
@@ -127,8 +140,17 @@ namespace GoodEnoughCraft
                 asset.shadowDistance = profile.ShadowDistance;
                 asset.msaaSampleCount = profile.Msaa;
                 asset.renderScale = profile.RenderScale;
+                // supportsAdditionalLightShadows setter is
+                // internal in URP 17; set the serialized fields.
+                SetPrivate(asset, "m_AdditionalLightShadowsSupported",
+                           profile.FlashlightShadow && shadows);
+                SetPrivate(asset, "m_AnyShadowsSupported", shadows);
+                asset.additionalLightsShadowmapResolution =
+                    profile.FlashlightShadowResolution;
                 SetSsao(asset, profile.Ssao, profile.SsaoDownsample);
             }
+            FlashlightShadowsEnabled =
+                profile.FlashlightShadow && shadows;
             VoxelWorld.ConfigureStreaming(profile.StreamingBudgetMs,
                                           profile.StreamingMaxBuilds);
             JuiceFx.ParticleScale = profile.ParticleScale;
@@ -154,6 +176,14 @@ namespace GoodEnoughCraft
                       " screen=" + Screen.width + "x" + Screen.height +
                       " dpi=" + Screen.dpi.ToString("F0") +
                       " touch=" + Input.touchSupported);
+        }
+
+        private static void SetPrivate(object target, string field,
+                                       object value)
+        {
+            FieldInfo fi = target.GetType().GetField(field,
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            if (fi != null) fi.SetValue(target, value);
         }
 
         private static void SetSsao(UniversalRenderPipelineAsset asset,

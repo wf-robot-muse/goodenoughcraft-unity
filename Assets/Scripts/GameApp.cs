@@ -55,6 +55,8 @@ namespace GoodEnoughCraft
         private BlockInteractor _interactor;
         private GrayboxHud _hud;
         private TouchControls _touch;
+        private WorldBorderVisual _border;
+        public WorldBorderVisual Border => _border;
         private ProfileInfo _sessionProfile;
         private WorldInfo _sessionWorld;
         private string _sessionSlot = "";
@@ -286,6 +288,11 @@ namespace GoodEnoughCraft
             _player.RestoreState(startPos, data.Player.yaw, data.Player.pitch,
                                  data.Player.flying, data.Player.flashlight);
 
+            var borderGo = new GameObject("WorldBorder");
+            borderGo.transform.SetParent(_sessionRoot.transform, false);
+            _border = borderGo.AddComponent<WorldBorderVisual>();
+            _border.Init(playerGo.transform);
+
             _interactor = playerGo.AddComponent<BlockInteractor>();
             _interactor.Init(_world, _player, _outlineMaterial, _crackMaterial);
             _interactor.SetSelectedSlot(data.Player.selectedSlot);
@@ -384,6 +391,24 @@ namespace GoodEnoughCraft
             _player.RestoreState(pos, 180f, 35f, true, flashlight);
             if (_hud != null) _hud.SuppressClickOverlay = true;
             ApplyDayNight();
+        }
+
+        /// <summary>Screenshot harness: world-border wall view.</summary>
+        public void PrepareShotBorder()
+        {
+            if (_player == null) return;
+            Settings.dayNightCycle = false;
+            _timeOfDay = 0.5f;
+            int surface = TerrainGenerator.SurfaceHeight(
+                (int)WorldBorder.Limit - 24, 0);
+            Vector3 pos = new Vector3(WorldBorder.Limit - 24f,
+                                      surface + 6f, 0.5f);
+            _world.BuildImmediate(pos, 2);
+            _player.RestoreState(pos, 90f, 10f, true, false);
+            if (_hud != null) _hud.SuppressClickOverlay = true;
+            ApplyDayNight();
+            Debug.Log("GEC-BORDER pos=" + _player.transform.position +
+                      " near=" + WorldBorder.NearBorder(pos));
         }
 
         /// <summary>Screenshot harness: deterministic target pad
@@ -641,18 +666,48 @@ namespace GoodEnoughCraft
                 WebFileBridge.PickImportFile();
                 return;
             }
-            string hint = Path.Combine(Application.persistentDataPath, "exports");
-            _ui.ShowPrompt("Import profile zip path", hint + "/", path =>
+            // Native picker first (Wade (e)); cancel/unavailable
+            // falls back to typed-path entry.
+            FilePicker.Pick("Import profile (.zip)",
+                new[] { ".zip" }, picked =>
             {
-                ProfileInfo imported = Store.ImportProfile((path ?? "").Trim());
-                if (imported == null)
+                if (picked != null)
                 {
-                    _ui.ShowMessage("Import failed", Store.LastError);
+                    string error = FilePicker.ValidatePickedFile(
+                        picked, new[] { ".zip" },
+                        ProfileStore.MaxImportBytes);
+                    if (error != null)
+                    {
+                        _ui.ShowMessage("Import failed", error);
+                        return;
+                    }
+                    ProfileInfo imported = Store.ImportProfile(picked);
+                    if (imported == null)
+                    {
+                        _ui.ShowMessage("Import failed", Store.LastError);
+                        return;
+                    }
+                    AfterImport(imported);
+                    if (_state == State.Title)
+                        _ui.Show(ShellUi.Screen.Manage);
                     return;
                 }
-                AfterImport(imported);
-                if (_state == State.Title)
-                    _ui.Show(ShellUi.Screen.Manage);
+                string hint = Path.Combine(
+                    Application.persistentDataPath, "exports");
+                _ui.ShowPrompt("Import profile zip path", hint + "/",
+                    path =>
+                {
+                    ProfileInfo imported =
+                        Store.ImportProfile((path ?? "").Trim());
+                    if (imported == null)
+                    {
+                        _ui.ShowMessage("Import failed", Store.LastError);
+                        return;
+                    }
+                    AfterImport(imported);
+                    if (_state == State.Title)
+                        _ui.Show(ShellUi.Screen.Manage);
+                });
             });
         }
 
@@ -701,6 +756,32 @@ namespace GoodEnoughCraft
             }
         }
 
+        /// <summary>Android SAF picker callback (Java plugin
+        /// UnitySendMessage to this GameObject, named GameApp).</summary>
+        public void OnNativeFilePicked(string path) =>
+            FilePicker.OnAndroidPicked(path);
+
+        /// <summary>My Music native picker (ShellUi Browse button).
+        /// Callback receives a validated path or null.</summary>
+        public void PickMusicFile(Action<string> callback)
+        {
+            FilePicker.Pick("Choose music file",
+                new[] { ".mp3", ".ogg", ".wav" }, picked =>
+            {
+                if (picked == null) { callback(null); return; }
+                string error = FilePicker.ValidatePickedFile(picked,
+                    new[] { ".mp3", ".ogg", ".wav" },
+                    200L * 1024 * 1024);
+                if (error != null)
+                {
+                    _ui.ShowMessage("Music file", error);
+                    callback(null);
+                    return;
+                }
+                callback(picked);
+            });
+        }
+
         /// <summary>WebGL file-picker error callback (jslib).</summary>
         public void OnWebImportError(string message)
         {
@@ -716,6 +797,7 @@ namespace GoodEnoughCraft
 
         private void Update()
         {
+            FilePicker.Poll();
             if (_settingsFlushAt > 0f && Time.time >= _settingsFlushAt)
                 FlushSettings();
             if (_state == State.Title && _previewCamera != null)

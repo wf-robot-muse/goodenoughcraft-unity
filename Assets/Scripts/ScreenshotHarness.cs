@@ -670,6 +670,16 @@ namespace GoodEnoughCraft
             yield return Shot("game-night");
             _app.PrepareShotView(night: true, flashlight: true);
             yield return Shot("game-night-flashlight");
+            Debug.Log("GEC-FLASH shadowsEnabled=" +
+                      RenderQuality.FlashlightShadowsEnabled);
+            // World border wall (Loop 6 decision (d)).
+            _app.PrepareShotBorder();
+            yield return new WaitForSecondsRealtime(2f);
+            Debug.Log("GEC-BORDER wallVisible=" +
+                      (_app.Border != null && _app.Border.AnyWallVisible) +
+                      " pos=" + _app.Player.transform.position);
+            yield return Shot("game-border");
+            _app.PrepareShotView(night: false, flashlight: false);
             // Loop 4 lighting set: dawn + dusk colour ramps.
             _app.PrepareShotTime(0.285f, false);
             yield return Shot("game-dawn");

@@ -205,8 +205,10 @@ def main():
     # snow_top
     xy = tile_origin("snow_top", TILES)
     r = rng_for("snow_top")
-    fill_noise(img, xy, (208, 218, 230), r, 7)
-    speckle(img, xy, [(188, 200, 216), (228, 236, 244)], 70, r)
+    # Loop 6 (f): snow darkened so noon is not blown white
+    # (was 208/218/230 base, near-white under noon sun + ACES).
+    fill_noise(img, xy, (172, 186, 204), r, 7)
+    speckle(img, xy, [(150, 166, 188), (196, 208, 224)], 70, r)
 
     # snow_side: dirt with a thick snow cap
     xy = tile_origin("snow_side", TILES)
@@ -216,7 +218,7 @@ def main():
     for x in range(TILE):
         depth = 10 + r.randint(0, 3)
         for y in range(depth):
-            px[xy[0] + x, xy[1] + y] = vary((208, 218, 230), r, 7) + (255,)
+            px[xy[0] + x, xy[1] + y] = vary((172, 186, 204), r, 7) + (255,)
 
     # ores: stone base with mineral blobs
     def ore(name, blob_colors):

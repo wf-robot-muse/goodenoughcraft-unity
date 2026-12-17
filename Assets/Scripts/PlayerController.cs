@@ -100,6 +100,16 @@ namespace GoodEnoughCraft
             _flashlight.range = 30f;
             _flashlight.intensity = 60f;
             _flashlight.color = new Color(1f, 0.95f, 0.85f);
+            // Shadow-casting spotlight (Wade decision (f)
+            // 2026-12-17): tier-gated in RenderQuality (high/
+            // balanced on, low off) for phone heat. The voxel
+            // shader multiplies its cone globals by this light's
+            // URP shadow attenuation, so walls block the beam.
+            _flashlight.shadows = LightShadows.Soft;
+            _flashlight.shadowBias = 0.05f;
+            _flashlight.shadowNormalBias = 0.4f;
+            _flashlight.shadowNearPlane = 0.1f;
+            _flashlight.shadowStrength = 1f;
             _flashlight.enabled = false;
         }
 
@@ -118,6 +128,10 @@ namespace GoodEnoughCraft
         private void UpdateFlashlightGlobals()
         {
             if (Eye == null) return;
+            if (_flashlight != null)
+                _flashlight.shadows =
+                    RenderQuality.FlashlightShadowsEnabled
+                        ? LightShadows.Soft : LightShadows.None;
             Vector3 pos = Eye.transform.position;
             Vector3 dir = Eye.transform.forward;
             Shader.SetGlobalVector("_GecFlashPos",
@@ -185,7 +199,8 @@ namespace GoodEnoughCraft
                                  bool flying, bool flashlight)
         {
             if (_controller != null) _controller.enabled = false;
-            transform.position = position;
+            // World border clamp on respawn/teleport/save-load.
+            transform.position = WorldBorder.ClampPosition(position);
             _yaw = _targetYaw = yaw;
             _pitch = _targetPitch = Mathf.Clamp(pitch, -89f, 89f);
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
@@ -417,6 +432,15 @@ namespace GoodEnoughCraft
             Eye.transform.localPosition =
                 new Vector3(0f, EyeHeight - _landDip, 0f);
 
+            // World border: hard clamp both axes (walk/fly/swim).
+            Vector3 clamped = WorldBorder.ClampPosition(
+                transform.position);
+            if (clamped != transform.position)
+            {
+                transform.position = clamped;
+                _velocity.x = 0f;
+                _velocity.z = 0f;
+            }
             if (transform.position.y < -8f) Respawn();
             // Soft ceiling: unbounded fly-up loses the world and
             // float precision; cap above build height.

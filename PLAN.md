@@ -331,6 +331,15 @@ Evidence pre-push: EditMode 102/102 (9 new BrokenCheckTests); Linux build clean 
 
 Loop 6 decisions (Wade, 2026-12-17): (b) Android release keystore = NEW keystore (not reuse Godot). (a) Windows signing = wire self-signed cert (CN=Wade Feltman) into CI. (c) Reach = keep 8. (d) Minecraft-style world border at +/-30,000 (striped wall, movement blocked). (e) Native file pickers for import/My Music on desktop/Android (WebGL limits remain). (f) Fix both: flashlight shadow + snow noon brightness. ALL Loop 6 deferrals decided 2026-12-17; implement a,b,d,e,f (c = keep), then release gate. to be decided individually with Wade.
 
+Loop 6 decisions build (2026-12-17; Wade: signing like Godot, he never handles secrets — Robot adds repo secrets via signed-in browser):
+- (a) Windows: encrypted PFX in signing/ (same cert CN=Wade Feltman, fingerprint AF:FA:...:B3, CODE_SIGNING_POLICY.md), CI osslsigncode + fingerprint verify, WINDOWS_CERT_PASSWORD secret.
+- (b) Android: NEW keystore generated (CN=Wade Feltman, 10000-day, alias goodenoughcraft-unity, cert SHA-256 7A:C9:CB:91:65:3B:E6:C2:FA:AF:5E:A0:BF:08:E9:9C:E8:EE:17:25:FC:DC:85:73:73:2B:4C:F1:41:56:EB:75); backup outside repo ~/workspace/goodenoughcraft-unity-signing/; CI secrets ANDROID_KEYSTORE_BASE64/ALIAS/PASSWORD, BuildScript env signing, apksigner cert print. Until secrets land CI warns and debug-signs/unsigned rather than failing.
+- (c) Reach kept 8 (no change).
+- (d) World border +/-30,000: striped translucent wall visual near border, movement clamp walk/fly/swim, dig/place beyond rejected, respawn/teleport/save-load clamp.
+- (e) Native pickers: desktop OS dialogs (PowerShell/zenity/kdialog/osascript), Android SAF ACTION_OPEN_DOCUMENT Java fragment plugin (tools/android-filepicker, jar in Assets/Plugins/Android) copying to cache; typed path fallback; WebGL unchanged. Picker device proof still needed (Fire).
+- (f) Flashlight shadow-casting spotlight (URP additional-light shadow attenuation in voxel shader; high 1024/balanced 512/low off) + snow albedo darkened (208->172 base) so noon not blown.
+Evidence pre-push: EditMode 107/107 (5 new Loop6DecisionsTests); Linux build clean.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Linq;
 using UnityEditor;
@@ -26,6 +27,9 @@ namespace GoodEnoughCraft.Editor
                 return;
             }
 
+            if (target == BuildTarget.Android)
+                ConfigureAndroidSigning();
+
             string[] scenes = EditorBuildSettings.scenes
                 .Where(s => s.enabled)
                 .Select(s => s.path)
@@ -44,6 +48,46 @@ namespace GoodEnoughCraft.Editor
             Debug.Log($"Build {summary.result}: {summary.totalSize} bytes, {summary.totalErrors} errors");
 
             EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
+        }
+
+        /// <summary>
+        /// Android release signing (Wade decision (b) 2026-12-17:
+        /// NEW keystore, Godot pattern). CI decodes
+        /// ANDROID_KEYSTORE_BASE64 to a temp file and passes its
+        /// path + alias + password via environment; nothing secret
+        /// is committed. Absent secrets = debug signing with a
+        /// loud warning (secrets are added by Robot via the
+        /// signed-in browser, Wade never handles them).
+        /// </summary>
+        private static void ConfigureAndroidSigning()
+        {
+            string keystore =
+                Environment.GetEnvironmentVariable(
+                    "ANDROID_KEYSTORE_PATH");
+            string alias =
+                Environment.GetEnvironmentVariable(
+                    "ANDROID_KEY_ALIAS");
+            string password =
+                Environment.GetEnvironmentVariable(
+                    "ANDROID_KEY_PASSWORD");
+            if (string.IsNullOrEmpty(keystore) ||
+                string.IsNullOrEmpty(alias) ||
+                string.IsNullOrEmpty(password) ||
+                !File.Exists(keystore))
+            {
+                Debug.LogWarning(
+                    "ANDROID SIGNING: release keystore secrets " +
+                    "absent; building DEBUG-signed APK.");
+                PlayerSettings.Android.useCustomKeystore = false;
+                return;
+            }
+            PlayerSettings.Android.useCustomKeystore = true;
+            PlayerSettings.Android.keystoreName = keystore;
+            PlayerSettings.Android.keystorePass = password;
+            PlayerSettings.Android.keyaliasName = alias;
+            PlayerSettings.Android.keyaliasPass = password;
+            Debug.Log("ANDROID SIGNING: release keystore configured" +
+                      " (alias " + alias + ").");
         }
 
         private static string GetArg(string name)

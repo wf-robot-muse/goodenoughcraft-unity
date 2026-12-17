@@ -1162,7 +1162,7 @@ namespace GoodEnoughCraft
                                 Show(Screen.Settings);
                             }, 16, 56, accent: s.musicStyle == style);
                     }
-                    Label(page, "My Music files (mp3/ogg/wav paths)", 20,
+                    Label(page, "My Music files (mp3/ogg/wav)", 20,
                           TextAnchor.MiddleLeft, TextColor, true);
                     Label(page,
                         "Files play in order as a playlist on desktop " +
@@ -1185,6 +1185,22 @@ namespace GoodEnoughCraft
                     GameObject addRow = Row(page);
                     InputField musicPath = MakeInput(addRow.transform,
                         "Path to music file", "", 1024);
+                    // Native picker (Wade (e)); typed path remains
+                    // as fallback. Hidden on WebGL (no local files).
+                    if (!WebFileBridge.IsWebGl)
+                        MakeButton(addRow.transform, "Browse…", () =>
+                        {
+                            _app.PickMusicFile(picked =>
+                            {
+                                if (picked == null ||
+                                    s.musicFiles.Count >= 100) return;
+                                s.musicFiles.Add(picked);
+                                s.musicStyle = "custom";
+                                _app.SaveSettings();
+                                _app.ApplyAudioSettings();
+                                Show(Screen.Settings);
+                            });
+                        }, 18, 52);
                     MakeButton(addRow.transform, "Add file", () =>
                     {
                         string path = (musicPath.text ?? "").Trim();

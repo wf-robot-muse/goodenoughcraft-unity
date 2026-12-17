@@ -37,6 +37,8 @@ Shader "GoodEnoughCraft/GrayboxVertexColor"
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -127,6 +129,24 @@ Shader "GoodEnoughCraft/GrayboxVertexColor"
                     float fNdotL = saturate(dot(N, -dir));
                     float flash = coneFalloff * rangeFalloff *
                                   (0.30 + 0.70 * fNdotL) * _GecFlashColor.a;
+                    // Flashlight shadow (Wade (f) 2026-12-17): the
+                    // real spotlight's URP shadow attenuation blocks
+                    // the cone behind walls. Low tier disables
+                    // additional-light shadows; attenuation is 1.
+                    #if defined(_ADDITIONAL_LIGHTS)
+                    {
+                        float flashShadow = 1.0;
+                        uint lightCount = GetAdditionalLightsCount();
+                        for (uint li = 0u; li < lightCount; li++)
+                        {
+                            Light addLight = GetAdditionalLight(
+                                li, IN.positionWS, half4(1, 1, 1, 1));
+                            flashShadow = min(flashShadow,
+                                addLight.shadowAttenuation);
+                        }
+                        flash *= flashShadow;
+                    }
+                    #endif
                     rgb += albedo * ao * _GecFlashColor.rgb * flash;
                     float3 fH = normalize(-dir + V);
                     rgb += _GecFlashColor.rgb * flash *

@@ -23,7 +23,8 @@ namespace GoodEnoughCraft
         public const int MaxNameLength = 40;
         private const int MaxZipEntries = 10000;
         private const long MaxZipEntryBytes = 64L * 1024 * 1024;
-        private const long MaxZipTotalBytes = 256L * 1024 * 1024;
+        public const long MaxImportBytes = 256L * 1024 * 1024;
+        private const long MaxZipTotalBytes = MaxImportBytes;
         // Aligned with the load cap below: compact-JSON edits are
         // ~35 bytes each, so 500k edits ≈ 18 MB, safely under the
         // 32 MB per-file load cap. (Was 2M pretty-printed, which hit
@@ -608,6 +609,15 @@ namespace GoodEnoughCraft
                     Math.Abs(player.z) > 1000000 || player.y < -64 ||
                     player.y > TerrainGenerator.WorldHeight + 64)
                     player.hasState = false;
+                // World border clamp on save-load (untrusted save).
+                player.x = Finite(player.x)
+                    ? Math.Max(-WorldBorder.Limit + 0.4f,
+                               Math.Min(WorldBorder.Limit - 0.4f,
+                                        player.x)) : 0f;
+                player.z = Finite(player.z)
+                    ? Math.Max(-WorldBorder.Limit + 0.4f,
+                               Math.Min(WorldBorder.Limit - 0.4f,
+                                        player.z)) : 0f;
                 player.yaw = Finite(player.yaw) ? player.yaw % 360f : 0f;
                 player.pitch = Finite(player.pitch)
                     ? Math.Max(-89f, Math.Min(89f, player.pitch)) : 0f;

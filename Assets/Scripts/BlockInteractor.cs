@@ -459,7 +459,9 @@ namespace GoodEnoughCraft
                 TouchState.Mining || padMine;
             RayHit mineHit = TouchState.Mining ? touchHit : CurrentHit;
             bool mineHasTarget = mineHit.Hit &&
-                                 mineHit.Normal != Vector3Int.zero;
+                                 mineHit.Normal != Vector3Int.zero &&
+                                 WorldBorder.IsCellAllowed(
+                                     mineHit.Block.x, mineHit.Block.z);
             // Intentional digging (Wade 2026-12-17 Option B):
             // DigSession digs ONE locked block over its short
             // dig time with crack progress + hit ticks; after
@@ -591,6 +593,7 @@ namespace GoodEnoughCraft
         private bool TryPlace(RayHit hit)
         {
             Vector3Int cell = hit.Block + hit.Normal;
+            if (!WorldBorder.IsCellAllowed(cell.x, cell.z)) return false;
             if (cell.y < 0 || cell.y >= TerrainGenerator.WorldHeight) return false;
             byte existing = _world.GetBlock(cell.x, cell.y, cell.z);
             var cellBounds = new Bounds(

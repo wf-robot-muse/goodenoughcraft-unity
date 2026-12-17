@@ -329,7 +329,7 @@ DEFERRED — need Wade signoff: (a) Windows code-signing not wired in CI (standi
 Handoff prep: version 0.1.0 consistent (bundleVersion, ProfileStore.GameVersion, README); CI matrix Linux/Windows/WebGL/Android artifacts; NO release tag/publish until Wade gate signoff.
 Evidence pre-push: EditMode 102/102 (9 new BrokenCheckTests); Linux build clean 0 errors; harness 844x390 exit 0, 24 screenshots inspected (front/settings-controls sliders 0.09+0.06/game-touch), MOVEPAN posDelta 12.61, DRIFT protected, DIG brokenDelta=1 sweepExtra=0, E2E pause/save/quit/continue pass; 390x844 exit 0, 23 screenshots, front inspected, DRIFT/E2E pass, dig delta 0 = known persisted-world artifact. Headless frame times software rendering, not device perf.
 
-Loop 6 decisions (Wade, 2026-12-17): (b) Android release keystore = NEW keystore (not reuse Godot). (a) Windows signing = wire self-signed cert (CN=Wade Feltman) into CI. (c) Reach = keep 8. (d) Minecraft-style world border at +/-30,000 (striped wall, movement blocked). (e) Native file pickers for import/My Music on desktop/Android (WebGL limits remain). Remaining deferral f to be decided individually with Wade.
+Loop 6 decisions (Wade, 2026-12-17): (b) Android release keystore = NEW keystore (not reuse Godot). (a) Windows signing = wire self-signed cert (CN=Wade Feltman) into CI. (c) Reach = keep 8. (d) Minecraft-style world border at +/-30,000 (striped wall, movement blocked). (e) Native file pickers for import/My Music on desktop/Android (WebGL limits remain). (f) Fix both: flashlight shadow + snow noon brightness. ALL Loop 6 deferrals decided 2026-12-17; implement a,b,d,e,f (c = keep), then release gate. to be decided individually with Wade.
 
 ## Open questions
 

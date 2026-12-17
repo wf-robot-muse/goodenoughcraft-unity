@@ -342,6 +342,8 @@ Evidence pre-push: EditMode 107/107 (5 new Loop6DecisionsTests); Linux build cle
 
 Signing secrets added to repo by Robot 2026-12-17 (WINDOWS_CERT_PASSWORD, ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) — Wade handled no secrets, same as Godot. CI retriggered to prove signing.
 
+Signing CI fix (2026-12-17): CI 50172653539 failed — Windows signing ran inside GameCI container (no sudo/osslsigncode, exit 127), Android apksigner printed no cert (java not on PATH). Fix: signing/verify moved to a separate runner job (no container, no Unity license) downloading Windows/Android artifacts; Windows osslsigncode sign + RFC3161 timestamp + fingerprint AF:FA:...:B3 assert, signed artifact re-uploaded as GoodEnoughCraft-StandaloneWindows64-signed; Android apksigner (setup-java + runner SDK) asserts cert SHA-256 7A:C9:...:EB:75, failing on debug/mismatch; absent signing secrets now hard-fail (no silent unsigned/debug). License serialization unchanged (max-parallel 1, deactivate always).
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

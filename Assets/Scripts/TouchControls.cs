@@ -88,7 +88,7 @@ namespace GoodEnoughCraft
             /// after the finger has stayed within
             /// MineStillRadiusPx of here for the hold
             /// threshold, so a slow pan start does not engage
-            /// mining (and instant-break) before it crosses
+            /// mining before it crosses
             /// the drag threshold.</summary>
             public Vector2 AnchorPos;
             public float AnchorTime;
@@ -148,9 +148,9 @@ namespace GoodEnoughCraft
         /// once hold-to-dig has engaged, accidental finger
         /// drift up to this far is ignored — no pan, no move,
         /// mining continues on the locked touch. Only a
-        /// deliberate drag beyond it cancels into look/move.
-        /// Sweeping within the radius still breaks newly
-        /// targeted blocks (creative instant break).</summary>
+        /// deliberate drag beyond it cancels into look/move
+        /// (and cancels the dig). Within the radius the dig
+        /// stays locked on its one block (Option B).</summary>
         public const float MineDriftTolerancePx = 48f;
         /// <summary>Finger must stay within this radius for
         /// MineHoldThreshold before mining engages.</summary>

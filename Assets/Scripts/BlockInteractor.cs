@@ -3,16 +3,17 @@ using UnityEngine;
 namespace GoodEnoughCraft
 {
     /// <summary>
-    /// Mine/place interaction, Minecraft creative benchmark
-    /// (Wade 2026-12-16/17): hold past the 0.12s touch
-    /// threshold (or hold mouse/key/pad mine) breaks ANY block
-    /// instantly, stone/cobblestone included — no bare-hand
-    /// break times. Keeping hold and sweeping breaks newly
-    /// targeted blocks continuously, gated only by a short
-    /// per-block cooldown so a sweep cannot tunnel absurdly.
-    /// Touch: tap places at the tap point (0.10s buffer),
-    /// hold digs under finger with drift protection.
-    /// Gamepad triggers are one press = one block.
+    /// Mine/place interaction — intentional digging
+    /// (Wade 2026-12-17, Option B): hold past the 0.12s
+    /// touch threshold (or hold mouse/key/pad mine) digs
+    /// ONE locked block with crack progress over its short
+    /// per-material dig time (Blocks.DigSeconds: soft
+    /// 0.25s, wood 0.4s, stone/cobble/ore 0.8s, glass
+    /// 0.15s). No instant break, no sweep: after a break
+    /// the hold is spent until release and re-hold.
+    /// Release cancels; touch drift <=48px keeps digging
+    /// the locked target. Touch: tap places at the tap
+    /// point (0.10s buffer).
     /// </summary>
     [DefaultExecutionOrder(10)] // after PlayerController look/move
     public sealed class BlockInteractor : MonoBehaviour
@@ -24,25 +25,6 @@ namespace GoodEnoughCraft
         /// so the block reads highlighted but texture stays
         /// visible.</summary>
         public const float HighlightAlpha = 0.16f;
-        /// <summary>Per-block cooldown between instant breaks
-        /// while holding/sweeping (Wade 2026-12-17 creative
-        /// instant break): 0.05s caps a sweep at 20 blocks/s —
-        /// fast like Minecraft creative, no absurd tunneling.</summary>
-        public const float BreakDelaySeconds = 0.05f;
-        public const float InstantBreakCooldownSeconds =
-            BreakDelaySeconds;
-
-        /// <summary>Pure instant-break decision (unit-tested):
-        /// creative mode breaks any targeted solid block the
-        /// moment mine is held and the cooldown has elapsed,
-        /// regardless of the block's old bare-hand break time.
-        /// Bedrock layer (y=0) stays unbreakable; pad gate
-        /// enforces one press = one block.</summary>
-        public static bool ShouldInstantBreak(bool mineHeld,
-            bool hasTarget, int blockY, float cooldownSeconds,
-            bool padGate) =>
-            mineHeld && hasTarget && blockY > 0 &&
-            cooldownSeconds <= 0f && padGate;
         /// <summary>Held place repeat (was 0.22s).</summary>
         public const float PlaceRepeatSeconds = 0.18f;
         /// <summary>Held-block opacity (Wade 2026-12-15: block
@@ -54,13 +36,16 @@ namespace GoodEnoughCraft
 
         private int _hotbarTapSeen;
         private int _placeTapSeen;
-        private const float BreakDelay = BreakDelaySeconds;
         private const float PlaceRepeat = PlaceRepeatSeconds;
+        private readonly DigSession _dig = new DigSession();
 
         public int SelectedSlot { get; private set; }
         public byte SelectedBlock => Blocks.Hotbar[SelectedSlot];
-        public float MineProgress { get; private set; }
-        /// <summary>Harness/test diagnostic: total instant breaks.</summary>
+        public float MineProgress => _dig.Progress;
+        /// <summary>Harness: crack stage shown (-1 = none).</summary>
+        public int CrackStageShown =>
+            _dig.Digging ? DigSession.CrackStage(_dig.Progress) : -1;
+        /// <summary>Harness/test diagnostic: total blocks broken.</summary>
         public int BlocksBrokenCount { get; private set; }
         public byte LastBrokenId { get; private set; }
         public RayHit CurrentHit { get; private set; }
@@ -96,13 +81,9 @@ namespace GoodEnoughCraft
         private GameObject _outline;
         private GameObject _highlight;
         private GameObject _crackOverlay;
-        private Vector3Int _mineTarget;
         private bool _mining;
-        private float _breakCooldown;
         private float _placeCooldown;
-        private bool _padMineHeld;
         private bool _padPlaceHeld;
-        private bool _padMineArmed;
         private Material _highlightMaterial;
         private Material _crackStageMaterial;
         private Texture2D[] _crackStages;
@@ -408,7 +389,7 @@ namespace GoodEnoughCraft
                 _highlight.SetActive(false);
                 _crackOverlay.SetActive(false);
                 _mining = false;
-                MineProgress = 0f;
+                _dig.Reset();
                 return;
             }
 
@@ -456,7 +437,6 @@ namespace GoodEnoughCraft
                 _highlight.transform.position = pos;
             }
 
-            _breakCooldown -= Time.deltaTime;
             _placeCooldown -= Time.deltaTime;
 
             // Gate by spec device, not by action: mouse specs need
@@ -468,15 +448,8 @@ namespace GoodEnoughCraft
                 "mine", InputPoller.SpecCategory.Pad);
             bool padPlace = InputPoller.HeldByCategory(
                 "place", InputPoller.SpecCategory.Pad);
-            bool padMinePressed = padMine && !_padMineHeld;
             bool padPlacePressed = padPlace && !_padPlaceHeld;
-            _padMineHeld = padMine;
             _padPlaceHeld = padPlace;
-            // One pad press = one block: armed on press, disarmed by
-            // a break or by releasing. Losing the target for a frame
-            // does not disarm.
-            if (padMinePressed) _padMineArmed = true;
-            if (!padMine) _padMineArmed = false;
 
             bool mineHeld =
                 (mouseActive && InputPoller.HeldByCategory(
@@ -487,44 +460,60 @@ namespace GoodEnoughCraft
             RayHit mineHit = TouchState.Mining ? touchHit : CurrentHit;
             bool mineHasTarget = mineHit.Hit &&
                                  mineHit.Normal != Vector3Int.zero;
-            bool padGate = !padMine || _padMineArmed;
-            // Creative instant break (Wade 2026-12-17): no
-            // progress, no crack stages — the block breaks the
-            // frame mine is held on it (touch hold already
-            // passed its 0.12s threshold in TouchControls;
-            // desktop hold-LMB/key/pad likewise). Sweeping
-            // while held breaks each newly targeted block
-            // after the 0.05s cooldown. Burst/pop/sfx juice
-            // fires via OnBlockBroken as before.
-            _mining = mineHeld && mineHasTarget;
-            MineProgress = 0f;
-            if (ShouldInstantBreak(mineHeld, mineHasTarget,
-                    mineHit.Block.y, _breakCooldown, padGate))
+            // Intentional digging (Wade 2026-12-17 Option B):
+            // DigSession digs ONE locked block over its short
+            // dig time with crack progress + hit ticks; after
+            // the break the hold is spent (no sweep) until
+            // release. Touch locks the target so <=48px drift
+            // keeps digging it; release or a deliberate >48px
+            // drag (TouchControls ends Mining) cancels. If
+            // the locked block changed under us, cancel
+            // rather than break a stranger.
+            if (_dig.Digging &&
+                _world.GetBlock(_dig.Target.x, _dig.Target.y,
+                                _dig.Target.z) != _dig.BlockId)
+                _dig.Reset();
+            DigSession.Event digEvent = _dig.Update(
+                Time.deltaTime, mineHeld, mineHasTarget,
+                mineHit.Block, mineHit.Id,
+                lockTarget: TouchState.Mining);
+            _mining = _dig.Digging;
+            if (digEvent == DigSession.Event.Hit)
             {
-                _mineTarget = mineHit.Block;
-                byte brokenId = mineHit.Id;
+                Vector3 hitPos = new Vector3(
+                    _dig.Target.x, _dig.Target.y, _dig.Target.z) +
+                    Vector3.one * 0.5f;
+                OnMineHit?.Invoke(_dig.BlockId, hitPos);
+            }
+            else if (digEvent == DigSession.Event.Broke)
+            {
+                byte brokenId = _dig.BlockId;
+                Vector3Int cell = _dig.Target;
                 Vector3 brokenPos = new Vector3(
-                    mineHit.Block.x, mineHit.Block.y,
-                    mineHit.Block.z) + Vector3.one * 0.5f;
-                _world.SetBlockAndRemesh(mineHit.Block.x, mineHit.Block.y,
-                                         mineHit.Block.z, Blocks.Air);
+                    cell.x, cell.y, cell.z) + Vector3.one * 0.5f;
+                _world.SetBlockAndRemesh(cell.x, cell.y, cell.z,
+                                         Blocks.Air);
                 OnEdit?.Invoke();
                 OnBlockBroken?.Invoke(brokenId, brokenPos);
                 BlocksBrokenCount++;
                 LastBrokenId = brokenId;
-                _breakCooldown = BreakDelay;
-                if (padMine) _padMineArmed = false;
             }
-            _crackOverlay.SetActive(_mining && MineProgress > 0f);
+            int crackStage = CrackStageShown;
+            _crackOverlay.SetActive(crackStage >= 0);
             if (_crackOverlay.activeSelf)
             {
                 _crackOverlay.transform.position =
-                    new Vector3(_mineTarget.x, _mineTarget.y, _mineTarget.z) +
-                    Vector3.one * 0.5f;
-                int stage = Mathf.Clamp(
-                    Mathf.FloorToInt(MineProgress * 10f), 0, 9);
-                _crackStageMaterial.mainTexture = _crackStages[stage];
+                    new Vector3(_dig.Target.x, _dig.Target.y,
+                                _dig.Target.z) + Vector3.one * 0.5f;
+                if (crackStage != _crackStage)
+                {
+                    _crackStage = crackStage;
+                    _crackStageMaterial.mainTexture =
+                        _crackStages[crackStage];
+                }
             }
+            else
+                _crackStage = -1;
             RefreshHeldBlock();
             // Swing (Loop 5 polish): continuous chop while mining
             // (0.28s cycle, hit tick at the chop landing), one-shot

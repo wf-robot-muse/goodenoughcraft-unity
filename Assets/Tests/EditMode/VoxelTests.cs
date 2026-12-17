@@ -185,12 +185,14 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
-        public void BreakTimesMatchGodotParity()
+        public void DigTimesIntentionalOptionB()
         {
-            Assert.AreEqual(0.75f, Blocks.BreakSeconds(Blocks.Dirt));
-            Assert.AreEqual(3.0f, Blocks.BreakSeconds(Blocks.Log));
-            Assert.AreEqual(7.5f, Blocks.BreakSeconds(Blocks.Stone));
-            Assert.IsTrue(float.IsPositiveInfinity(Blocks.BreakSeconds(Blocks.Water)));
+            // Wade 2026-12-17 Option B short dig times.
+            Assert.AreEqual(0.25f, Blocks.DigSeconds(Blocks.Dirt));
+            Assert.AreEqual(0.4f, Blocks.DigSeconds(Blocks.Log));
+            Assert.AreEqual(0.8f, Blocks.DigSeconds(Blocks.Stone));
+            Assert.AreEqual(0.15f, Blocks.DigSeconds(Blocks.Glass));
+            Assert.IsTrue(float.IsPositiveInfinity(Blocks.DigSeconds(Blocks.Water)));
         }
     }
 }

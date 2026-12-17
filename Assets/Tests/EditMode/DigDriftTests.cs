@@ -5,12 +5,12 @@ using GoodEnoughCraft;
 namespace GoodEnoughCraft.Tests
 {
     /// <summary>Wade 2026-12-17: (1) hold-to-dig finger drift
-    /// registered as move/pan and cancelled digging, worst on
-    /// hard blocks; (2) hard blocks took too long to dig —
-    /// Minecraft creative benchmark is instant break past the
-    /// 0.12s hold threshold; (3) movement/panning still too
-    /// sensitive — touch pan default 0.06 + slider, stronger
-    /// joystick curve/deadzone.</summary>
+    /// registered as move/pan and cancelled digging;
+    /// (2) instant break overshot — "Digging is way too fast
+    /// and way too aggressive... I want it to be more
+    /// intentional" — Option B: short per-material dig times,
+    /// crack progress, ONE block per hold, no sweep;
+    /// (3) touch pan default 0.06 + slider, joystick curve.</summary>
     public sealed class DigDriftTests
     {
         private GameObject _go;
@@ -149,7 +149,7 @@ namespace GoodEnoughCraft.Tests
         {
             // Finger creeping 5px every 40ms crosses the drag
             // threshold at ~0.16s: must become look, never mine
-            // (instant break would otherwise eat a block).
+            // (digging would otherwise eat a block).
             var pos = new Vector2(W * 0.65f, H * 0.55f);
             Send(S(1, TouchSamplePhase.Began, pos));
             for (int i = 1; i <= 4; i++)
@@ -180,31 +180,171 @@ namespace GoodEnoughCraft.Tests
             Send(S(2, TouchSamplePhase.Ended, pos));
         }
 
+        // --- Intentional digging (Option B) ---
+
+        private static DigSession.Event Step(DigSession dig,
+            float dt, bool held, Vector3Int target, byte id,
+            bool lockTarget = true) =>
+            dig.Update(dt, held, true, target, id, lockTarget);
+
         [Test]
-        public void InstantBreakAnyBlockAtThreshold()
+        public void DigTimesPerMaterialClass()
         {
-            // Stone/cobble old bare-hand times were 7.5s/10s;
-            // creative instant break ignores them entirely.
-            Assert.Greater(Blocks.BreakSeconds(Blocks.Stone), 5f);
-            Assert.Greater(Blocks.BreakSeconds(Blocks.Cobble), 5f);
-            Assert.IsTrue(BlockInteractor.ShouldInstantBreak(
-                mineHeld: true, hasTarget: true, blockY: 10,
-                cooldownSeconds: 0f, padGate: true),
-                "stone breaks the frame hold engages");
-            // Cooldown gates sweep rate (0.05s = max 20/s).
-            Assert.AreEqual(0.05f,
-                BlockInteractor.InstantBreakCooldownSeconds, 0.001f);
-            Assert.IsFalse(BlockInteractor.ShouldInstantBreak(
-                true, true, 10, 0.03f, true), "cooldown not elapsed");
-            Assert.IsFalse(BlockInteractor.ShouldInstantBreak(
-                false, true, 10, 0f, true), "not held");
-            Assert.IsFalse(BlockInteractor.ShouldInstantBreak(
-                true, false, 10, 0f, true), "no target");
-            Assert.IsFalse(BlockInteractor.ShouldInstantBreak(
-                true, true, 0, 0f, true), "bedrock layer safe");
-            Assert.IsFalse(BlockInteractor.ShouldInstantBreak(
-                true, true, 10, 0f, false),
-                "pad one-press gate");
+            foreach (byte id in new[] { Blocks.Grass, Blocks.Dirt,
+                     Blocks.Sand, Blocks.Leaves, Blocks.SnowGrass,
+                     Blocks.Cactus })
+                Assert.AreEqual(0.25f, Blocks.DigSeconds(id),
+                    Blocks.Name(id));
+            Assert.AreEqual(0.4f, Blocks.DigSeconds(Blocks.Log));
+            Assert.AreEqual(0.4f, Blocks.DigSeconds(Blocks.Planks));
+            foreach (byte id in new[] { Blocks.Stone, Blocks.Cobble,
+                     Blocks.Brick, Blocks.CoalOre, Blocks.IronOre,
+                     Blocks.GoldOre })
+                Assert.AreEqual(0.8f, Blocks.DigSeconds(id),
+                    Blocks.Name(id));
+            Assert.AreEqual(0.15f, Blocks.DigSeconds(Blocks.Glass));
+            Assert.IsTrue(float.IsPositiveInfinity(
+                Blocks.DigSeconds(Blocks.Water)));
+            Assert.IsTrue(float.IsPositiveInfinity(
+                Blocks.DigSeconds(Blocks.Air)));
+        }
+
+        [Test]
+        public void StoneDigProgressesWithCracksThenBreaks()
+        {
+            var dig = new DigSession();
+            var cell = new Vector3Int(3, 10, 3);
+            // Not instant: engage frame is a hit tick, no break.
+            Assert.AreEqual(DigSession.Event.Hit,
+                Step(dig, 0.016f, true, cell, Blocks.Stone));
+            Assert.IsTrue(dig.Digging);
+            Assert.Less(dig.Progress, 0.1f);
+            Assert.AreEqual(0, DigSession.CrackStage(dig.Progress));
+            // Half-way: crack stage mid, still not broken.
+            Assert.AreEqual(DigSession.Event.Hit,
+                Step(dig, 0.384f, true, cell, Blocks.Stone));
+            Assert.AreEqual(0.5f, dig.Progress, 0.01f);
+            Assert.AreEqual(5, DigSession.CrackStage(dig.Progress));
+            // Just before 0.8s: stage 9, intact.
+            Step(dig, 0.384f, true, cell, Blocks.Stone);
+            Assert.AreEqual(9, DigSession.CrackStage(dig.Progress));
+            // Cross 0.8s: breaks exactly once.
+            Assert.AreEqual(DigSession.Event.Broke,
+                Step(dig, 0.05f, true, cell, Blocks.Stone));
+            Assert.IsTrue(dig.Spent);
+            Assert.AreEqual(0f, dig.Progress);
+        }
+
+        [Test]
+        public void CrackStageProgression()
+        {
+            Assert.AreEqual(-1, DigSession.CrackStage(0f));
+            Assert.AreEqual(0, DigSession.CrackStage(0.01f));
+            Assert.AreEqual(2, DigSession.CrackStage(0.25f));
+            Assert.AreEqual(5, DigSession.CrackStage(0.55f));
+            Assert.AreEqual(9, DigSession.CrackStage(0.99f));
+            Assert.AreEqual(9, DigSession.CrackStage(1f));
+        }
+
+        [Test]
+        public void OneBlockPerHoldSweepBreaksNothingMore()
+        {
+            var dig = new DigSession();
+            var a = new Vector3Int(0, 10, 0);
+            // Soft block breaks after its 0.25s dig.
+            Step(dig, 0.1f, true, a, Blocks.Dirt);
+            Assert.AreEqual(DigSession.Event.Broke,
+                Step(dig, 0.2f, true, a, Blocks.Dirt));
+            // Keep holding and sweep across neighbours (touch
+            // locked or desktop retarget): zero extra breaks.
+            int extra = 0;
+            for (int i = 1; i <= 5; i++)
+            {
+                var cell = new Vector3Int(i, 10, 0);
+                if (Step(dig, 1f, true, cell, Blocks.Dirt,
+                         lockTarget: true) == DigSession.Event.Broke)
+                    extra++;
+                if (Step(dig, 1f, true, cell, Blocks.Dirt,
+                         lockTarget: false) == DigSession.Event.Broke)
+                    extra++;
+            }
+            Assert.AreEqual(0, extra,
+                "sweep after break digs nothing until re-hold");
+            // Release + re-hold digs the next block.
+            Step(dig, 0.016f, false, a, Blocks.Dirt);
+            Assert.IsFalse(dig.Spent);
+            Step(dig, 0.1f, true, a, Blocks.Dirt);
+            Assert.AreEqual(DigSession.Event.Broke,
+                Step(dig, 0.2f, true, a, Blocks.Dirt));
+        }
+
+        [Test]
+        public void ReleaseCancelsDigProgressResets()
+        {
+            var dig = new DigSession();
+            var cell = new Vector3Int(1, 10, 1);
+            Step(dig, 0.4f, true, cell, Blocks.Stone);
+            Assert.AreEqual(0.5f, dig.Progress, 0.01f);
+            Step(dig, 0.016f, false, cell, Blocks.Stone);
+            Assert.IsFalse(dig.Digging);
+            Assert.AreEqual(0f, dig.Progress);
+            // Re-hold starts from zero, not where it left off.
+            Step(dig, 0.016f, true, cell, Blocks.Stone);
+            Assert.Less(dig.Progress, 0.1f);
+        }
+
+        [Test]
+        public void DriftKeepsDiggingLockedTarget()
+        {
+            // Touch lock: ray target wandering to neighbours
+            // (finger drift) keeps progress on the locked cell.
+            var dig = new DigSession();
+            var locked = new Vector3Int(5, 10, 5);
+            Step(dig, 0.2f, true, locked, Blocks.Cobble);
+            float before = dig.Progress;
+            Step(dig, 0.2f, true, new Vector3Int(6, 10, 5),
+                 Blocks.Dirt, lockTarget: true);
+            Assert.AreEqual(locked, dig.Target);
+            Assert.AreEqual(Blocks.Cobble, dig.BlockId);
+            Assert.Greater(dig.Progress, before,
+                "drift does not reset progress");
+            Assert.AreEqual(DigSession.Event.Broke,
+                Step(dig, 0.5f, true, new Vector3Int(4, 10, 5),
+                     Blocks.Dirt, lockTarget: true));
+            Assert.AreEqual(locked, dig.Target,
+                "the locked block is the one that breaks");
+        }
+
+        [Test]
+        public void DesktopRetargetRestartsProgress()
+        {
+            var dig = new DigSession();
+            Step(dig, 0.4f, true, new Vector3Int(0, 10, 0),
+                 Blocks.Stone, lockTarget: false);
+            Assert.AreEqual(0.5f, dig.Progress, 0.01f);
+            Step(dig, 0.016f, true, new Vector3Int(1, 10, 0),
+                 Blocks.Stone, lockTarget: false);
+            Assert.Less(dig.Progress, 0.1f,
+                "aiming at a new block restarts the dig");
+        }
+
+        [Test]
+        public void BedrockLayerNeverBreaksAndConsumesHold()
+        {
+            var dig = new DigSession();
+            var bedrock = new Vector3Int(0, 0, 0);
+            Assert.AreEqual(DigSession.Event.None,
+                Step(dig, 5f, true, bedrock, Blocks.Stone));
+            Assert.IsFalse(dig.Digging);
+            Assert.IsTrue(dig.Spent, "hold consumed by bedrock");
+            // Sweeping up to a real block in same hold: nothing.
+            Assert.AreEqual(DigSession.Event.None,
+                Step(dig, 5f, true, new Vector3Int(0, 1, 0),
+                     Blocks.Dirt, lockTarget: false));
+            Step(dig, 0.016f, false, bedrock, Blocks.Stone);
+            Step(dig, 0.1f, true, new Vector3Int(0, 1, 0),
+                 Blocks.Dirt);
+            Assert.IsTrue(dig.Digging, "re-hold digs normally");
         }
 
         [Test]
@@ -228,36 +368,23 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
-        public void SweepWithinDriftRadiusKeepsBreaking()
+        public void SweepWithinDriftRadiusStaysMiningOneTarget()
         {
-            // Hold + sweep: mining stays engaged across new
-            // target positions inside the drift radius, and the
-            // instant-break decision fires per block once the
-            // cooldown elapses.
+            // Hold + drift/sweep inside the radius: mining
+            // stays engaged (drift protection) — but the dig
+            // session stays locked on its one block; sweeping
+            // cannot chain-break (Option B).
             var pos = new Vector2(W * 0.60f, H * 0.55f);
             EngageMining(pos);
-            int breaks = 0;
-            float cooldown = 0f;
-            foreach (float dx in new[] { 0f, 15f, 30f, 45f })
+            foreach (float dx in new[] { 15f, 30f, 45f })
             {
                 Send(S(1, TouchSamplePhase.Moved,
                        pos + new Vector2(dx, 0)));
                 Assert.IsTrue(TouchState.Mining,
-                    $"sweep dx={dx} still mining");
-                Assert.AreEqual(pos + new Vector2(dx, 0),
-                    TouchState.MineScreenPos,
-                    "target follows finger within radius");
-                if (BlockInteractor.ShouldInstantBreak(
-                        TouchState.Mining, true, 10, cooldown, true))
-                {
-                    breaks++;
-                    cooldown =
-                        BlockInteractor.InstantBreakCooldownSeconds;
-                }
-                cooldown -= 0.06f; // time passes between blocks
+                    $"drift dx={dx} still mining");
             }
-            Assert.AreEqual(4, breaks, "sweep breaks multiple blocks");
             Send(S(1, TouchSamplePhase.Ended, pos));
+            Assert.IsFalse(TouchState.Mining);
         }
 
         [Test]

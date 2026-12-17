@@ -3,9 +3,10 @@ using UnityEngine;
 namespace GoodEnoughCraft
 {
     /// <summary>
-    /// Block registry: ids, names, graybox vertex colors, and bare-hand
-    /// break times. Ids and break times match the Godot original
-    /// (scripts/blocks.gd) so parity checks stay simple. Id 0 is air.
+    /// Block registry: ids, names, graybox vertex colors, and
+    /// intentional dig times. Ids match the Godot original
+    /// (scripts/blocks.gd); dig times are Wade's Option B
+    /// values (2026-12-17), not Godot parity. Id 0 is air.
     /// </summary>
     public static class Blocks
     {
@@ -147,26 +148,29 @@ namespace GoodEnoughCraft
             return new Vector2(Mathf.Lerp(x0, x1, u), Mathf.Lerp(y0, y1, v));
         }
 
-        /// <summary>Bare-hand break seconds (Godot parity). Water/air: unmineable.</summary>
-        public static float BreakSeconds(byte id)
+        /// <summary>
+        /// Intentional dig seconds (Wade 2026-12-17, Option B):
+        /// short per-material hold-to-dig times with crack
+        /// progress — soft 0.25s, wood 0.4s, stone/cobble/
+        /// brick/ore 0.8s, glass 0.15s. Replaces both the old
+        /// Godot bare-hand times (stone 7.5s, cobble 10s —
+        /// "takes a long time") and creative instant break
+        /// ("way too fast and way too aggressive... I want it
+        /// to be more intentional"). Water/air: unmineable.
+        /// </summary>
+        public static float DigSeconds(byte id)
         {
             switch (id)
             {
-                case Grass: return 0.9f;
-                case Stone: return 7.5f;
-                case Dirt: return 0.75f;
-                case Cobble: return 10.0f;
-                case Log: return 3.0f;
-                case Planks: return 3.0f;
-                case Leaves: return 0.3f;
-                case Sand: return 0.75f;
-                case Brick: return 10.0f;
-                case CoalOre: return 15.0f;
-                case IronOre: return 15.0f;
-                case GoldOre: return 15.0f;
-                case SnowGrass: return 0.9f;
-                case Glass: return 0.45f;
-                case Cactus: return 0.6f;
+                case Grass: case Dirt: case Sand:
+                case Leaves: case SnowGrass: case Cactus:
+                    return 0.25f;
+                case Log: case Planks:
+                    return 0.4f;
+                case Stone: case Cobble: case Brick:
+                case CoalOre: case IronOre: case GoldOre:
+                    return 0.8f;
+                case Glass: return 0.15f;
                 default: return float.PositiveInfinity;
             }
         }

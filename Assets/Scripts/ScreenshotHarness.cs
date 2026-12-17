@@ -693,7 +693,7 @@ namespace GoodEnoughCraft
                 {
                     _app.DebugSetBlock(
                         TerrainGenerator.SpawnX + dx, surf,
-                        TerrainGenerator.SpawnZ + dz, Blocks.Grass);
+                        TerrainGenerator.SpawnZ + dz, Blocks.Stone);
                     _app.DebugSetBlock(
                         TerrainGenerator.SpawnX + dx, surf + 1,
                         TerrainGenerator.SpawnZ + dz, Blocks.Air);
@@ -722,6 +722,10 @@ namespace GoodEnoughCraft
                     new[] { new TouchSample(12, TouchSamplePhase.Began,
                                             centre) },
                     Screen.width, Screen.height);
+                int brokenBeforeDig =
+                    _app.Interactor.BlocksBrokenCount;
+                bool digShotTaken = false;
+                int maxCrackStage = -1;
                 for (int i = 0; i < 60; i++)
                 {
                     _app.Touch.SimulateTouches(
@@ -729,7 +733,49 @@ namespace GoodEnoughCraft
                             TouchSamplePhase.Stationary, centre) },
                         Screen.width, Screen.height);
                     yield return null;
+                    yield return new WaitForEndOfFrame();
+                    // Intentional digging (Option B): catch a
+                    // mid-dig crack-progress frame. Direct
+                    // capture (Shot() waits 12 frames, longer
+                    // than the whole dig at software-render fps).
+                    maxCrackStage = Mathf.Max(maxCrackStage,
+                        _app.Interactor.CrackStageShown);
+                    float prog = _app.Interactor.MineProgress;
+                    if (!digShotTaken && prog > 0.05f && prog < 0.95f)
+                    {
+                        digShotTaken = true;
+                        Debug.Log("GEC-DIG midDig progress=" +
+                                  prog.ToString("F2") +
+                                  " crackStage=" +
+                                  _app.Interactor.CrackStageShown);
+                        ScreenCapture.CaptureScreenshot(
+                            System.IO.Path.Combine(_outDir,
+                                $"{Screen.width}x{Screen.height}" +
+                                "-game-digging.png"));
+                    }
                 }
+                // One block per hold: sweep the still-held finger
+                // across neighbours; nothing more may break.
+                int brokenBeforeSweep =
+                    _app.Interactor.BlocksBrokenCount;
+                for (int i = 1; i <= 3; i++)
+                {
+                    _app.Touch.SimulateTouches(
+                        new[] { new TouchSample(12,
+                            TouchSamplePhase.Moved,
+                            centre + new Vector2(i * 15f, 0)) },
+                        Screen.width, Screen.height);
+                    yield return null;
+                    yield return null;
+                }
+                Debug.Log("GEC-DIG brokenDelta=" +
+                          (_app.Interactor.BlocksBrokenCount -
+                           brokenBeforeDig) +
+                          " sweepExtraBreaks=" +
+                          (_app.Interactor.BlocksBrokenCount -
+                           brokenBeforeSweep) +
+                          " maxCrackStage=" + maxCrackStage +
+                          " digShot=" + digShotTaken);
                 Debug.Log("GEC-MINE mining=" + TouchState.Mining +
                           " broken=" +
                           _app.Interactor.BlocksBrokenCount +

@@ -219,8 +219,8 @@ namespace GoodEnoughCraft.Tests
         {
             Assert.LessOrEqual(TouchControls.MineHoldThreshold, 0.12f,
                 "crack feedback starts promptly on hold");
-            Assert.LessOrEqual(BlockInteractor.BreakDelaySeconds, 0.05f,
-                "no dead time between held breaks");
+            Assert.AreEqual(0.8f, Blocks.DigSeconds(Blocks.Stone),
+                "intentional dig: stone 0.8s, not instant, not 7.5s");
             Assert.LessOrEqual(BlockInteractor.PlaceRepeatSeconds, 0.18f);
             Assert.Greater(BlockInteractor.HighlightAlpha, 0.08f,
                 "old highlight look restored");

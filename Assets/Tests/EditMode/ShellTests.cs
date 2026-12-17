@@ -293,30 +293,31 @@ namespace GoodEnoughCraft.Tests
         }
 
         [Test]
-        public void BlockTableParityWithGodot()
+        public void BlockTableDigTimesOptionB()
         {
-            // 16 block types + air (Godot README says 17 counting air).
+            // 16 block types + air; dig times are Wade's
+            // intentional Option B values (2026-12-17).
             var expected = new Dictionary<byte, float>
             {
-                [Blocks.Grass] = 0.9f, [Blocks.Stone] = 7.5f,
-                [Blocks.Dirt] = 0.75f, [Blocks.Cobble] = 10f,
-                [Blocks.Log] = 3f, [Blocks.Planks] = 3f,
-                [Blocks.Leaves] = 0.3f, [Blocks.Sand] = 0.75f,
-                [Blocks.Brick] = 10f, [Blocks.CoalOre] = 15f,
-                [Blocks.IronOre] = 15f, [Blocks.GoldOre] = 15f,
-                [Blocks.SnowGrass] = 0.9f, [Blocks.Glass] = 0.45f,
-                [Blocks.Cactus] = 0.6f,
+                [Blocks.Grass] = 0.25f, [Blocks.Stone] = 0.8f,
+                [Blocks.Dirt] = 0.25f, [Blocks.Cobble] = 0.8f,
+                [Blocks.Log] = 0.4f, [Blocks.Planks] = 0.4f,
+                [Blocks.Leaves] = 0.25f, [Blocks.Sand] = 0.25f,
+                [Blocks.Brick] = 0.8f, [Blocks.CoalOre] = 0.8f,
+                [Blocks.IronOre] = 0.8f, [Blocks.GoldOre] = 0.8f,
+                [Blocks.SnowGrass] = 0.25f, [Blocks.Glass] = 0.15f,
+                [Blocks.Cactus] = 0.25f,
             };
             Assert.AreEqual(15, expected.Count);
             foreach (KeyValuePair<byte, float> pair in expected)
             {
-                Assert.AreEqual(pair.Value, Blocks.BreakSeconds(pair.Key),
+                Assert.AreEqual(pair.Value, Blocks.DigSeconds(pair.Key),
                                 Blocks.Name(pair.Key));
                 Assert.AreNotEqual("Air", Blocks.Name(pair.Key));
             }
             Assert.AreEqual("Water", Blocks.Name(Blocks.Water));
             Assert.IsTrue(float.IsPositiveInfinity(
-                Blocks.BreakSeconds(Blocks.Water)));
+                Blocks.DigSeconds(Blocks.Water)));
             Assert.AreEqual(10, Blocks.Hotbar.Length);
             Assert.AreEqual(Blocks.Grass, Blocks.Hotbar[0]);
             Assert.AreEqual(Blocks.Glass, Blocks.Hotbar[9]);

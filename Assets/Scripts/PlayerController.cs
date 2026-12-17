@@ -23,7 +23,7 @@ namespace GoodEnoughCraft
         public const float MaxFallSpeed = 45.0f;
         public const float Reach = 8.0f; // Bedrock touch creative is 11.5; kept, flagged to Wade
         public const float EyeHeight = 1.62f;
-        public const float TouchSensitivity = 0.09f; // deg/px (was 0.14, Wade: panning too sensitive)
+        public const float TouchSensitivity = GameSettings.DefaultTouchSensitivity; // 0.06 deg/px default (was 0.14, then 0.09; Wade 2026-12-17 still too sensitive, now slider-adjustable)
 
         public Camera Eye { get; private set; }
         public bool Flying { get; private set; }
@@ -272,7 +272,8 @@ namespace GoodEnoughCraft
             _targetPitch = Mathf.Clamp(_targetPitch - padLook.y, -89f, 89f);
             if (TouchState.LookDelta != Vector2.zero)
             {
-                const float touchSens = TouchSensitivity;
+                float touchSens = settings != null
+                    ? settings.touchSensitivity : TouchSensitivity;
                 _targetYaw += TouchState.LookDelta.x * touchSens;
                 _targetPitch = Mathf.Clamp(
                     _targetPitch - TouchState.LookDelta.y * touchSens,

@@ -246,12 +246,32 @@ namespace GoodEnoughCraft
                 }
                 Debug.Log("GEC-R2 lowerleft hold mining=" +
                     TouchState.Mining + " maxProgress=" +
-                    maxProgress.ToString("F2"));
-                // Drag from same touch: mining cancels, joystick.
+                    maxProgress.ToString("F2") +
+                    " broken=" + _app.Interactor.BlocksBrokenCount);
+                // Dig-drift proof (Wade 2026-12-17): accidental
+                // drift 20px then 47px while mining engaged must
+                // NOT cancel into joystick/pan; deliberate 70px
+                // drag cancels into the joystick.
+                TouchState.LookDelta = Vector2.zero;
+                Send(S(41, TouchSamplePhase.Moved,
+                       ll + new Vector2(0, 20)));
+                yield return null;
+                Debug.Log("GEC-DRIFT drift20 mining=" +
+                    TouchState.Mining + " moveActive=" +
+                    touch.MoveActive + " axes=" + TouchState.MoveAxes +
+                    " lookDelta=" + TouchState.LookDelta);
+                Send(S(41, TouchSamplePhase.Moved,
+                       ll + new Vector2(0, 47)));
+                yield return null;
+                Debug.Log("GEC-DRIFT drift47 mining=" +
+                    TouchState.Mining + " moveActive=" +
+                    touch.MoveActive + " axes=" + TouchState.MoveAxes +
+                    " lookDelta=" + TouchState.LookDelta +
+                    " protected=" + touch.MineDriftProtected);
                 for (int i = 0; i < 10; i++)
                 {
                     Send(S(41, TouchSamplePhase.Moved,
-                           ll + new Vector2(0, 60)));
+                           ll + new Vector2(0, 70)));
                     yield return null;
                 }
                 Debug.Log("GEC-R2 drag-to-joystick mining=" +
@@ -711,6 +731,10 @@ namespace GoodEnoughCraft
                     yield return null;
                 }
                 Debug.Log("GEC-MINE mining=" + TouchState.Mining +
+                          " broken=" +
+                          _app.Interactor.BlocksBrokenCount +
+                          " lastBroken=" +
+                          _app.Interactor.LastBrokenId +
                           " progress=" +
                           _app.Interactor.MineProgress.ToString("F2") +
                           " sfxCalls=" +

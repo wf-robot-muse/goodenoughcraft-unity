@@ -133,6 +133,12 @@ namespace GoodEnoughCraft
         public const float DefaultMouseSensitivity = 0.09f;
         public bool mouseSensitivitySet;
         public float mouseSensitivity = DefaultMouseSensitivity; // degrees per pixel
+        // Touch pan sensitivity (Wade 2026-12-17: panning still
+        // too sensitive at 0.09; default lowered to 0.06 and a
+        // Settings slider added so he can tune it).
+        public const float DefaultTouchSensitivity = 0.06f;
+        public bool touchSensitivitySet;
+        public float touchSensitivity = DefaultTouchSensitivity; // degrees per pixel
         public List<BindingEntry> bindings = new List<BindingEntry>();
 
         public bool AutoJumpEffective(bool touchAvailable) =>
@@ -162,6 +168,12 @@ namespace GoodEnoughCraft
                 mouseSensitivity = DefaultMouseSensitivity;
             mouseSensitivity = Clamp(mouseSensitivity, 0.03f, 0.4f,
                                      DefaultMouseSensitivity);
+            // Migration: saves predating the touch slider adopt
+            // the new 0.06 default unless the user set it.
+            if (!touchSensitivitySet)
+                touchSensitivity = DefaultTouchSensitivity;
+            touchSensitivity = Clamp(touchSensitivity, 0.02f, 0.3f,
+                                     DefaultTouchSensitivity);
             syncFolder = Cap(syncFolder, 1024);
             if (musicStyle != "meadow" && musicStyle != "pines" &&
                 musicStyle != "shore" && musicStyle != "custom" &&

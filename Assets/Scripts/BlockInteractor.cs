@@ -3,12 +3,16 @@ using UnityEngine;
 namespace GoodEnoughCraft
 {
     /// <summary>
-    /// Mine/place interaction with Godot/Minecraft timing: hold mine,
-    /// progress advances over the block's bare-hand break time;
-    /// release or target switch resets; 0.25s between held breaks.
-    /// Place repeats at 0.30s held (mouse/touch-tap), but gamepad
-    /// triggers are exactly one press = one block (Godot v0.2.1).
-    /// Touch: tap places at the tap point, hold mines under finger.
+    /// Mine/place interaction, Minecraft creative benchmark
+    /// (Wade 2026-12-16/17): hold past the 0.12s touch
+    /// threshold (or hold mouse/key/pad mine) breaks ANY block
+    /// instantly, stone/cobblestone included — no bare-hand
+    /// break times. Keeping hold and sweeping breaks newly
+    /// targeted blocks continuously, gated only by a short
+    /// per-block cooldown so a sweep cannot tunnel absurdly.
+    /// Touch: tap places at the tap point (0.10s buffer),
+    /// hold digs under finger with drift protection.
+    /// Gamepad triggers are one press = one block.
     /// </summary>
     [DefaultExecutionOrder(10)] // after PlayerController look/move
     public sealed class BlockInteractor : MonoBehaviour
@@ -20,10 +24,25 @@ namespace GoodEnoughCraft
         /// so the block reads highlighted but texture stays
         /// visible.</summary>
         public const float HighlightAlpha = 0.16f;
-        /// <summary>Dead time between held breaks (fix round 4:
-        /// dig/place clunky). Was 0.25s — a quarter-second stall
-        /// after every block. Minecraft creative has none.</summary>
+        /// <summary>Per-block cooldown between instant breaks
+        /// while holding/sweeping (Wade 2026-12-17 creative
+        /// instant break): 0.05s caps a sweep at 20 blocks/s —
+        /// fast like Minecraft creative, no absurd tunneling.</summary>
         public const float BreakDelaySeconds = 0.05f;
+        public const float InstantBreakCooldownSeconds =
+            BreakDelaySeconds;
+
+        /// <summary>Pure instant-break decision (unit-tested):
+        /// creative mode breaks any targeted solid block the
+        /// moment mine is held and the cooldown has elapsed,
+        /// regardless of the block's old bare-hand break time.
+        /// Bedrock layer (y=0) stays unbreakable; pad gate
+        /// enforces one press = one block.</summary>
+        public static bool ShouldInstantBreak(bool mineHeld,
+            bool hasTarget, int blockY, float cooldownSeconds,
+            bool padGate) =>
+            mineHeld && hasTarget && blockY > 0 &&
+            cooldownSeconds <= 0f && padGate;
         /// <summary>Held place repeat (was 0.22s).</summary>
         public const float PlaceRepeatSeconds = 0.18f;
         /// <summary>Held-block opacity (Wade 2026-12-15: block
@@ -41,6 +60,9 @@ namespace GoodEnoughCraft
         public int SelectedSlot { get; private set; }
         public byte SelectedBlock => Blocks.Hotbar[SelectedSlot];
         public float MineProgress { get; private set; }
+        /// <summary>Harness/test diagnostic: total instant breaks.</summary>
+        public int BlocksBrokenCount { get; private set; }
+        public byte LastBrokenId { get; private set; }
         public RayHit CurrentHit { get; private set; }
         public bool ControlEnabled { get; set; }
         /// <summary>Raised after any block edit (autosave/sync hook).</summary>
@@ -76,7 +98,6 @@ namespace GoodEnoughCraft
         private GameObject _crackOverlay;
         private Vector3Int _mineTarget;
         private bool _mining;
-        private float _mineElapsed;
         private float _breakCooldown;
         private float _placeCooldown;
         private bool _padMineHeld;
@@ -93,7 +114,6 @@ namespace GoodEnoughCraft
         private float _swing; // 0..1 place/mine swing animation
         private bool _swingOneShot;
         private bool _swingHeld;
-        private bool _swingHitDue;
         private int _crackStage = -1;
 
         public void Init(VoxelWorld world, PlayerController player,
@@ -468,47 +488,32 @@ namespace GoodEnoughCraft
             bool mineHasTarget = mineHit.Hit &&
                                  mineHit.Normal != Vector3Int.zero;
             bool padGate = !padMine || _padMineArmed;
-            if (mineHeld && mineHasTarget && mineHit.Block.y > 0 &&
-                _breakCooldown <= 0f && padGate)
+            // Creative instant break (Wade 2026-12-17): no
+            // progress, no crack stages — the block breaks the
+            // frame mine is held on it (touch hold already
+            // passed its 0.12s threshold in TouchControls;
+            // desktop hold-LMB/key/pad likewise). Sweeping
+            // while held breaks each newly targeted block
+            // after the 0.05s cooldown. Burst/pop/sfx juice
+            // fires via OnBlockBroken as before.
+            _mining = mineHeld && mineHasTarget;
+            MineProgress = 0f;
+            if (ShouldInstantBreak(mineHeld, mineHasTarget,
+                    mineHit.Block.y, _breakCooldown, padGate))
             {
-                if (!_mining || _mineTarget != mineHit.Block)
-                {
-                    _mining = true;
-                    _mineTarget = mineHit.Block;
-                    _mineElapsed = 0f;
-                }
-                _mineElapsed += Time.deltaTime;
-                float needed = Blocks.BreakSeconds(mineHit.Id);
-                MineProgress = Mathf.Clamp01(_mineElapsed / needed);
-                // Hit tick each swing cycle (Loop 5): sound +
-                // small burst, timed to the chop landing.
-                if (_swingHitDue)
-                {
-                    _swingHitDue = false;
-                    OnMineHit?.Invoke(mineHit.Id,
-                        new Vector3(mineHit.Block.x, mineHit.Block.y,
-                                    mineHit.Block.z) + Vector3.one * 0.5f);
-                }
-                if (_mineElapsed >= needed)
-                {
-                    byte brokenId = mineHit.Id;
-                    Vector3 brokenPos = new Vector3(
-                        mineHit.Block.x, mineHit.Block.y,
-                        mineHit.Block.z) + Vector3.one * 0.5f;
-                    _world.SetBlockAndRemesh(mineHit.Block.x, mineHit.Block.y,
-                                             mineHit.Block.z, Blocks.Air);
-                    OnEdit?.Invoke();
-                    OnBlockBroken?.Invoke(brokenId, brokenPos);
-                    _mining = false;
-                    MineProgress = 0f;
-                    _breakCooldown = BreakDelay;
-                    if (padMine) _padMineArmed = false;
-                }
-            }
-            else
-            {
-                _mining = false;
-                MineProgress = 0f;
+                _mineTarget = mineHit.Block;
+                byte brokenId = mineHit.Id;
+                Vector3 brokenPos = new Vector3(
+                    mineHit.Block.x, mineHit.Block.y,
+                    mineHit.Block.z) + Vector3.one * 0.5f;
+                _world.SetBlockAndRemesh(mineHit.Block.x, mineHit.Block.y,
+                                         mineHit.Block.z, Blocks.Air);
+                OnEdit?.Invoke();
+                OnBlockBroken?.Invoke(brokenId, brokenPos);
+                BlocksBrokenCount++;
+                LastBrokenId = brokenId;
+                _breakCooldown = BreakDelay;
+                if (padMine) _padMineArmed = false;
             }
             _crackOverlay.SetActive(_mining && MineProgress > 0f);
             if (_crackOverlay.activeSelf)
@@ -534,7 +539,6 @@ namespace GoodEnoughCraft
                 float prev = _swing;
                 _swing = Mathf.Repeat(_swing + Time.deltaTime / 0.28f, 1f);
                 _swingOneShot = false;
-                if (_swing < prev || prev == 0f) _swingHitDue = true;
             }
             else if (_swingOneShot)
             {

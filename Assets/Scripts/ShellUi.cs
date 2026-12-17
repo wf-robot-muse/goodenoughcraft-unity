@@ -984,7 +984,7 @@ namespace GoodEnoughCraft
                 case "interface":
                     return $"Text {Pct(s.menuTextScale)} · Hotbar {Pct(s.hotbarScale)} · Target: {s.targetMarking}";
                 case "controls":
-                    return $"Left-handed: {OnOff(s.leftHanded)} · Auto-jump: {OnOff(s.AutoJumpEffective(TouchState.TouchDefaultForAutoJump))} · Sensitivity {s.mouseSensitivity:0.00}";
+                    return $"Left-handed: {OnOff(s.leftHanded)} · Auto-jump: {OnOff(s.AutoJumpEffective(TouchState.TouchDefaultForAutoJump))} · Mouse {s.mouseSensitivity:0.00} · Touch {s.touchSensitivity:0.00}";
                 case "audio":
                     return $"Music: {AudioSynth.StyleLabel(s.musicStyle)} · Music {Pct(s.musicVolume)} · Effects {Pct(s.sfxVolume)}";
                 case "gameplay":
@@ -1078,6 +1078,12 @@ namespace GoodEnoughCraft
                     MakeSlider(page, "Mouse sensitivity", s.mouseSensitivity,
                         0.03f, 0.4f,
                         v => { s.mouseSensitivitySet = true; s.mouseSensitivity = v; _app.SaveSettings(); },
+                        v => v.ToString("0.00"));
+                    // Touch pan sensitivity (Wade 2026-12-17:
+                    // default lowered 0.09 -> 0.06, slider added).
+                    MakeSlider(page, "Touch sensitivity", s.touchSensitivity,
+                        0.02f, 0.3f,
+                        v => { s.touchSensitivitySet = true; s.touchSensitivity = v; _app.SaveSettings(); },
                         v => v.ToString("0.00"));
                     _lastPadLabel = Label(page,
                         "Last gamepad input: " + InputPoller.LastGamepadInput,

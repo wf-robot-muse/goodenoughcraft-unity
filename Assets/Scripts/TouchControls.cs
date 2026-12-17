@@ -47,6 +47,9 @@ namespace GoodEnoughCraft
         public Vector2 JoyOrigin => _moveTouch?.Start ?? Vector2.zero;
         public Vector2 JoyPos => _moveTouch?.Last ?? Vector2.zero;
         public int PendingPlaceCount => _pendingPlaces.Count;
+        /// <summary>Harness: hold-to-dig engaged (drift-protected).</summary>
+        public bool MineDriftProtected =>
+            _mineTouch != null && _mineTouch.MiningEngaged;
         /// <summary>Injectable clock seam for unit tests.</summary>
         public System.Func<float> Clock = () => Time.time;
         private float Now => Clock();
@@ -77,6 +80,18 @@ namespace GoodEnoughCraft
             public float StartTime;
             public TrackMode Mode = TrackMode.Pending;
             public bool Mining;
+            /// <summary>Latched once hold-to-dig engages;
+            /// raises the drag-cancel threshold to the drift
+            /// tolerance until the touch ends or cancels.</summary>
+            public bool MiningEngaged;
+            /// <summary>Stillness anchor: mining only engages
+            /// after the finger has stayed within
+            /// MineStillRadiusPx of here for the hold
+            /// threshold, so a slow pan start does not engage
+            /// mining (and instant-break) before it crosses
+            /// the drag threshold.</summary>
+            public Vector2 AnchorPos;
+            public float AnchorTime;
         }
         private readonly Dictionary<int, Track> _tracks =
             new Dictionary<int, Track>();
@@ -129,6 +144,17 @@ namespace GoodEnoughCraft
         /// <summary>Drag distance that classifies a pending
         /// touch as joystick-move / look.</summary>
         public const float DragThresholdPx = 14f;
+        /// <summary>Mining drift tolerance (Wade 2026-12-17):
+        /// once hold-to-dig has engaged, accidental finger
+        /// drift up to this far is ignored — no pan, no move,
+        /// mining continues on the locked touch. Only a
+        /// deliberate drag beyond it cancels into look/move.
+        /// Sweeping within the radius still breaks newly
+        /// targeted blocks (creative instant break).</summary>
+        public const float MineDriftTolerancePx = 48f;
+        /// <summary>Finger must stay within this radius for
+        /// MineHoldThreshold before mining engages.</summary>
+        public const float MineStillRadiusPx = 6f;
         /// <summary>Joystick full-deflection radius (rim=sprint
         /// forward).</summary>
         public const float JoystickRadiusPx = 70f;
@@ -140,19 +166,31 @@ namespace GoodEnoughCraft
         public static bool IsMoveSide(Vector2 pos, int w, bool left) =>
             left ? pos.x > w * 0.5f : pos.x < w * 0.5f;
 
+        /// <summary>Joystick deadzone (fraction of radius):
+        /// deflections inside it produce no movement, so a
+        /// resting/drifting thumb does not creep (Wade
+        /// 2026-12-17: movement still too sensitive).</summary>
+        public const float JoystickDeadzone = 0.12f;
+        /// <summary>Joystick response exponent after the
+        /// deadzone (was 1.4 with no deadzone): half deflection
+        /// now gives ~0.22 speed (was ~0.38), quarter ~0.03;
+        /// rim stays full speed.</summary>
+        public const float JoystickCurveExponent = 1.8f;
+
         /// <summary>Joystick axes from drag offset: clamped to
-        /// unit circle, low-end response softened (magnitude^1.4,
-        /// Wade 2026-12-16 movement too sensitive) so small
-        /// deflections give fine control; rim stays full speed
-        /// (sprint check uses axes.y at rim = 1).</summary>
+        /// unit circle, deadzone + softened low-end curve so
+        /// small deflections give fine control; rim = full
+        /// speed (sprint judged on raw deflection).</summary>
         public static Vector2 JoystickAxes(Vector2 delta, float scale)
         {
             Vector2 axes = delta / (JoystickRadiusPx * scale);
             float mag = axes.magnitude;
             if (mag > 1f) { axes.Normalize(); mag = 1f; }
-            if (mag > 0.0001f)
-                axes *= Mathf.Pow(mag, 0.4f); // mag -> mag^1.4
-            return axes;
+            if (mag <= JoystickDeadzone) return Vector2.zero;
+            float curved = Mathf.Pow(
+                (mag - JoystickDeadzone) / (1f - JoystickDeadzone),
+                JoystickCurveExponent);
+            return axes * (curved / mag);
         }
 
         /// <summary>Sprint at forward rim, judged on RAW
@@ -353,6 +391,7 @@ namespace GoodEnoughCraft
                         {
                             Id = touch.Id, Start = pos, Last = pos,
                             StartTime = now,
+                            AnchorPos = pos, AnchorTime = now,
                         };
                         break;
                     }
@@ -363,11 +402,20 @@ namespace GoodEnoughCraft
                                 out Track track)) break;
                         Vector2 prev = track.Last;
                         track.Last = pos;
+                        if (!track.MiningEngaged &&
+                            Vector2.Distance(pos, track.AnchorPos) >
+                                MineStillRadiusPx * Scale)
+                        {
+                            track.AnchorPos = pos;
+                            track.AnchorTime = now;
+                        }
                         if (track.Mode == TrackMode.Look)
                             TouchState.LookDelta += pos - prev;
                         else if (track.Mode == TrackMode.Pending &&
                                  Vector2.Distance(pos, track.Start) >
-                                     DragThresholdPx * Scale)
+                                     (track.MiningEngaged
+                                         ? MineDriftTolerancePx
+                                         : DragThresholdPx) * Scale)
                         {
                             ClassifyDrag(track, pos);
                         }
@@ -431,16 +479,23 @@ namespace GoodEnoughCraft
             // Hold-to-mine: a still pending touch past the
             // threshold digs under the finger (anywhere,
             // including lower-left and as a second finger while
-            // moving). Dragging cancels mining and classifies
-            // as move/look (regression fix preserved).
+            // moving). Once engaged, drift up to
+            // MineDriftTolerancePx is ignored (Wade 2026-12-17);
+            // only a deliberate larger drag cancels mining and
+            // classifies as move/look.
             _mineTouch = null;
             Track interactTouch = null;
             foreach (Track track in _tracks.Values)
             {
                 if (track.Mode != TrackMode.Pending) continue;
-                track.Mining =
-                    now - track.StartTime >= MineHoldThreshold;
-                if (track.Mining) _mineTouch = track;
+                track.Mining = track.MiningEngaged ||
+                    (now - track.StartTime >= MineHoldThreshold &&
+                     now - track.AnchorTime >= MineHoldThreshold);
+                if (track.Mining)
+                {
+                    track.MiningEngaged = true;
+                    _mineTouch = track;
+                }
                 interactTouch = track;
             }
             TouchState.Mining = _mineTouch != null;
@@ -476,6 +531,7 @@ namespace GoodEnoughCraft
         private void ClassifyDrag(Track track, Vector2 pos)
         {
             track.Mining = false;
+            track.MiningEngaged = false;
             bool moveSide = IsMoveSide(track.Start, _w, LeftHanded);
             // Preferred role by side; if taken (second finger
             // while moving/looking), fall back to the other role

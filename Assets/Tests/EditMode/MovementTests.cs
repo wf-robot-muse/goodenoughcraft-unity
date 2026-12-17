@@ -34,8 +34,13 @@ namespace GoodEnoughCraft.Tests
         [Test]
         public void SensitivityLowered()
         {
-            Assert.AreEqual(0.09f, PlayerController.TouchSensitivity,
+            // Wade 2026-12-17: still too sensitive at 0.09.
+            Assert.AreEqual(0.06f, PlayerController.TouchSensitivity,
                 0.0001f);
+            Assert.AreEqual(0.06f,
+                GameSettings.DefaultTouchSensitivity, 0.0001f);
+            Assert.AreEqual(0.06f,
+                new GameSettings().touchSensitivity, 0.0001f);
             Assert.AreEqual(0.09f,
                 GameSettings.DefaultMouseSensitivity, 0.0001f);
             Assert.AreEqual(0.09f,
@@ -66,7 +71,16 @@ namespace GoodEnoughCraft.Tests
             Vector2 half = TouchControls.JoystickAxes(
                 new Vector2(0, r * 0.5f), 1f);
             Assert.Less(half.y, 0.5f, "half deflection < half speed");
-            Assert.AreEqual(Mathf.Pow(0.5f, 1.4f), half.y, 0.001f);
+            // Deadzone 0.12 + exponent 1.8 (Wade 2026-12-17):
+            // half deflection ~0.22, was ~0.38 at ^1.4.
+            Assert.AreEqual(Mathf.Pow(
+                (0.5f - TouchControls.JoystickDeadzone) /
+                (1f - TouchControls.JoystickDeadzone),
+                TouchControls.JoystickCurveExponent), half.y, 0.001f);
+            Assert.Less(half.y, 0.3f, "stronger low-end softening");
+            // Inside deadzone: no creep.
+            Assert.AreEqual(Vector2.zero, TouchControls.JoystickAxes(
+                new Vector2(0, r * 0.10f), 1f), "deadzone");
             Vector2 rim = TouchControls.JoystickAxes(
                 new Vector2(0, r), 1f);
             Assert.AreEqual(1f, rim.y, 0.001f, "rim = full speed");

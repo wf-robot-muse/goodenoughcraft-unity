@@ -329,6 +329,8 @@ DEFERRED — need Wade signoff: (a) Windows code-signing not wired in CI (standi
 Handoff prep: version 0.1.0 consistent (bundleVersion, ProfileStore.GameVersion, README); CI matrix Linux/Windows/WebGL/Android artifacts; NO release tag/publish until Wade gate signoff.
 Evidence pre-push: EditMode 102/102 (9 new BrokenCheckTests); Linux build clean 0 errors; harness 844x390 exit 0, 24 screenshots inspected (front/settings-controls sliders 0.09+0.06/game-touch), MOVEPAN posDelta 12.61, DRIFT protected, DIG brokenDelta=1 sweepExtra=0, E2E pause/save/quit/continue pass; 390x844 exit 0, 23 screenshots, front inspected, DRIFT/E2E pass, dig delta 0 = known persisted-world artifact. Headless frame times software rendering, not device perf.
 
+Loop 6 decisions (Wade, 2026-12-17): (b) Android release keystore = NEW keystore (not reuse Godot). Remaining deferrals a,c,d,e,f to be decided individually with Wade.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

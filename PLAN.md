@@ -23,7 +23,7 @@ Port of the Godot original (wf-robot-muse/goodenoughcraft, v0.2.6). Version line
 | 3 Content + Game Shell | signed off | Built 2026-12-13 (10b1965) + code-review fix batch f9e4032 (flashlight/day-night shader globals, corrupt-file quarantine, touch/device-switch fixes, modal dialogs, rebind capture, import hardening, dead gamepad defaults fixed); EditMode 30/30 local, Linux build + headless smoke to title clean; Unity CI #4 all green (10b1965, run 49115943532, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49115943532) and CI #5 all green (f9e4032, run 49122605518, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49122605518: test/Linux/Windows/WebGL/Android); WebGL Pages #3 deploy succeeded (run 49128949008, https://github.com/wf-robot-muse/goodenoughcraft-unity/actions/runs/49128949008); live URL https://wf-robot-muse.github.io/goodenoughcraft-unity/ verified 2026-12-13 serving the Loop 3 shell (title front Start/Settings over preview world; Start opens Home with Continue Player / World / slot1), not Loop 2 click-to-play; fix rounds 1-4 (a327e2a, b151341, 383b265, 4617442) | Wade, 2026-12-13 21:42 CT: "Better." then "Loop 3 signed off — start Loop 4" |
 | 4 Visuals | signed off | URP lit voxel shader (cascaded soft sun shadows, hemisphere ambient, flashlight cone, water glint/fresnel, ore emissive, leaves cutout, glass transparency), gradient sky+sun disc+stars, ACES+grade+bloom+vignette, SSAO, per-form-factor quality tiers + Settings toggles, block-built logo. EditMode 45/45; harness 844x390 full pass (20 shots inspected, E2E save/quit/continue, class-wide button/selection audits) + 1280x720 front/noon/settings inspected (software-render timeout in touch proof at high tier). Snow noon still bright (snow biome) but textured/shadowed. | |
 | 5 Juice + Audio | signed off | Built 2026-12-15 (see Loop 5 record below) | |
-| 6 Broken-Check + Handoff | in progress | | |
+| 6 Broken-Check + Handoff | signed off | Broken-check 9 findings fixed (cc6bc6b); decisions a-f implemented (445518c); signing on runner job (e5977f1); CI 50196879842 green incl. signing proof (Windows AF:FA:...:62:B3, Android 7A:C9:...:EB:75); Pages 50205719417 live | Wade, 2026-12-18: "Loop 6 signed off — tag and publish v0.1.0" |
 
 States: not started · in progress · awaiting signoff · signed off · skipped (reason required).
 
@@ -372,3 +372,32 @@ CI e5977f1 (run 50188130828) failed Android Gradle plugin 9.1.1 resolution — s
 - Auto-jump setting now genuinely controls one-block step-up (Godot parity: default on for touch, off for desktop). Loop 2 graybox always auto-stepped on desktop; Wade to confirm at Loop 3 gate or toggle Auto-jump on in Settings > Controls.
 - Portrait/narrow windows: fixed-width shell panels can clip; landscape assumed. Revisit in Loop 4 visuals.
 - Desktop/Android profile import and My Music are path entry, not native pickers; sync folder unavailable on WebGL; audio settings stored, playback Loop 5.
+
+
+## v0.1.0 release (2026-12-18)
+
+Loop 6 signed off by Wade 2026-12-18; v0.1.0 tagged and published as Latest.
+Shipped: first-person creative voxel sandbox (Unity 6000.3.30f1 URP) — 3 biomes,
+caves, ores, water/swimming, trees/cacti, 10-slot hotbar, intentional digging
+(one locked block per hold, crack progress, per-material dig times, 48px drift
+lock), Minecraft-matched movement (walk 4.317 / sprint 5.612 / fly 10.79),
+touch controls (tap place / hold dig / drag look / floating joystick,
+left-handed mirror, touch sensitivity slider), profiles/worlds/save slots with
+export/import + sync folder, native file pickers (desktop/Android) with
+typed-path fallback, categorized Settings, remappable keyboard/mouse/gamepad,
+flashlight (shadow-casting, tier-gated), optional day/night (off by default),
+3 procedural music styles + My Music + Off, world border at ±30,000,
+reach 8. Windows EXE signed with self-signed cert CN=Wade Feltman
+(fingerprint AF:FA:FC:91:08:15:72:F0:81:C9:F0:78:3A:59:59:5E:61:F4:BE:00:D8:F3:77:CA:55:82:DD:3D:52:CE:62:B3);
+Android APK release-signed with new keystore (cert SHA-256
+7A:C9:CB:91:65:3B:E6:C2:FA:AF:5E:A0:BF:08:E9:9C:E8:EE:17:25:FC:DC:85:73:73:2B:4C:F1:41:56:EB:75).
+Live WebGL: https://wf-robot-muse.github.io/goodenoughcraft-unity/
+
+Known issues / follow-ups:
+- Android native file picker: Fire device proof pending.
+- Flashlight shadow look/heat: device proof pending.
+- WebGL My Music falls back to Meadow Light (browsers cannot read local files).
+- WebGL import capped at 36 MB; no sync folder on WebGL.
+- No Godot save/profile import (fresh saves).
+- Survival/inventory, multiplayer, iOS/macOS native: out of scope initially.
+- Windows self-signed cert is tamper evidence only; SmartScreen may warn.

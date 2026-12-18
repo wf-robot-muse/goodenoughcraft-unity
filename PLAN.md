@@ -344,6 +344,8 @@ Signing secrets added to repo by Robot 2026-12-17 (WINDOWS_CERT_PASSWORD, ANDROI
 
 Signing CI fix (2026-12-17): CI 50172653539 failed — Windows signing ran inside GameCI container (no sudo/osslsigncode, exit 127), Android apksigner printed no cert (java not on PATH). Fix: signing/verify moved to a separate runner job (no container, no Unity license) downloading Windows/Android artifacts; Windows osslsigncode sign + RFC3161 timestamp + fingerprint AF:FA:...:B3 assert, signed artifact re-uploaded as GoodEnoughCraft-StandaloneWindows64-signed; Android apksigner (setup-java + runner SDK) asserts cert SHA-256 7A:C9:...:EB:75, failing on debug/mismatch; absent signing secrets now hard-fail (no silent unsigned/debug). License serialization unchanged (max-parallel 1, deactivate always).
 
+CI e5977f1 (run 50188130828) failed Android Gradle plugin 9.1.1 resolution — same transient as 2026-12-15, no Gradle config changed; signing job skipped, signing unproven. Retriggering CI.
+
 ## Open questions
 
 - Android signing keystore for the Unity build (new keystore vs reuse Godot one; package ID differs, so installs side-by-side either way) — Wade decides before first Android release build.

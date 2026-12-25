@@ -401,3 +401,18 @@ Known issues / follow-ups:
 - No Godot save/profile import (fresh saves).
 - Survival/inventory, multiplayer, iOS/macOS native: out of scope initially.
 - Windows self-signed cert is tamper evidence only; SmartScreen may warn.
+
+## Round A — Minecraft feel (started 2026-12-24; questions pending, no build yet)
+
+Wade: "Start round A following directives. Ask questions."
+Scope proposed by Robot, accepted as Round A start:
+1. Creative inventory/block picker (categories + search), assign blocks to hotbar.
+2. Pick-block (desktop middle-click; touch method to decide).
+3. Sneak/crouch with edge protection.
+4. Third-person camera toggle.
+5. Block-placement orientation/repeat behavior closer to Minecraft.
+6. Coordinates, seed display, and time controls (weather does not exist yet).
+Locked defaults not relitigated: intentional one-block digging (no instant-break/sweep), reach 8, touch pan default 0.06 with slider, auto-jump desktop off / touch on, left-handed mirror.
+Platform reassessment (directive, new build): incumbent Unity 6000.3.30f1 URP vs Godot + Voxel Tools vs web. Fact: existing engine, CI, signing, WebGL/Android/Windows/Linux delivery all proven in Unity; switching engines would discard the custom voxel engine and repeat Loops 2-6. Opinion/recommendation: stay on Unity for Round A. Wade decides before build.
+Gate: human-only; full unit testing at all levels + pre-push gate; screenshots all form factors; class-wide UI audit; live WebGL gate packet; no release/tag without Wade go.
+Open questions asked 2026-12-24: platform stay/switch; inventory style + hotbar size/persistence; pick-block touch method; sneak controls/defaults; third-person views/avatar; placement repeat; coordinates/time UI placement; version target.

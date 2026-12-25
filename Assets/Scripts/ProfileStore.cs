@@ -19,7 +19,7 @@ namespace GoodEnoughCraft
     public sealed class ProfileStore
     {
         public const int SaveFormatVersion = 1;
-        public const string GameVersion = "0.1.0";
+        public const string GameVersion = "0.2.0";
         public const int MaxNameLength = 40;
         private const int MaxZipEntries = 10000;
         private const long MaxZipEntryBytes = 64L * 1024 * 1024;

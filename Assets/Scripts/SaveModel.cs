@@ -124,6 +124,9 @@ namespace GoodEnoughCraft
         public float hotbarScale = 1f;
         public float hotbarTextScale = 1f;
         public bool leftHanded;
+        public bool showCoordinates = true; // Round A HUD toggle
+        public List<int> hotbarBlocks = new List<int>(); // per profile, 10 slots
+        public int bindingsVersion; // 2 = Round A Minecraft defaults
         public bool dayNightCycle; // OFF default: permanent noon (issue #11)
         public string graphicsQuality = "auto"; // auto|high|balanced|low (Loop 4)
         public bool shadowsEnabled = true; // Loop 4 sun shadows
@@ -196,6 +199,17 @@ namespace GoodEnoughCraft
                 musicFiles.RemoveRange(100, musicFiles.Count - 100);
             for (int i = 0; i < musicFiles.Count; i++)
                 musicFiles[i] = Cap(musicFiles[i], 1024);
+            // Round A: per-profile hotbar, re-validated on load.
+            if (hotbarBlocks == null) hotbarBlocks = new List<int>();
+            if (hotbarBlocks.Count > Blocks.HotbarSlots)
+                hotbarBlocks.RemoveRange(Blocks.HotbarSlots,
+                    hotbarBlocks.Count - Blocks.HotbarSlots);
+            while (hotbarBlocks.Count < Blocks.HotbarSlots)
+                hotbarBlocks.Add(Blocks.Hotbar[hotbarBlocks.Count]);
+            for (int i = 0; i < hotbarBlocks.Count; i++)
+                if (hotbarBlocks[i] < Blocks.Grass ||
+                    hotbarBlocks[i] > Blocks.Cactus)
+                    hotbarBlocks[i] = Blocks.Hotbar[i];
             if (bindings == null) bindings = new List<BindingEntry>();
             if (bindings.Count > 64)
                 bindings.RemoveRange(64, bindings.Count - 64);
@@ -208,6 +222,30 @@ namespace GoodEnoughCraft
                     entry.specs.RemoveRange(8, entry.specs.Count - 8);
                 for (int i = 0; i < entry.specs.Count; i++)
                     entry.specs[i] = Cap(entry.specs[i], 64);
+            }
+            // Round A binding migration: Shift was sprint before
+            // v0.2.0; Minecraft defaults make Shift sneak and
+            // Ctrl/double-tap-W sprint. Strip legacy Shift from a
+            // saved sprint entry once (only when no sneak entry
+            // exists — sneak did not exist pre-Round-A), so the
+            // new defaults take over instead of both firing.
+            if (bindingsVersion < 2)
+            {
+                bool hasSneak = bindings.Exists(
+                    e => e != null && e.action == "sneak");
+                if (!hasSneak)
+                    foreach (BindingEntry entry in bindings)
+                    {
+                        if (entry == null || entry.action != "sprint")
+                            continue;
+                        entry.specs.RemoveAll(spec =>
+                            spec == "key:LeftShift" ||
+                            spec == "key:RightShift");
+                    }
+                bindings.RemoveAll(e => e != null &&
+                    e.action == "sprint" &&
+                    (e.specs == null || e.specs.Count == 0));
+                bindingsVersion = 2;
             }
         }
     }

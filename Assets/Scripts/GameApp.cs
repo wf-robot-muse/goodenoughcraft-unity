@@ -63,6 +63,14 @@ namespace GoodEnoughCraft
         private float _timeOfDay = 0.5f;
         private float _autosaveTimer;
         private int _pausePressSeen;
+        private int _inventoryPressSeen;
+        public float TimeOfDay => _timeOfDay;
+        public int SessionSeed => _sessionWorld != null
+            ? _sessionWorld.seed : TerrainGenerator.Seed;
+        public string SessionSeedText => _sessionWorld != null
+            ? _sessionWorld.seedText : TerrainGenerator.Seed.ToString();
+        public bool InventoryOpen =>
+            _ui != null && _ui.Current == ShellUi.Screen.Inventory;
         private bool _dirty;
 
         public void Init(Material opaque, Material water, Material outline,
@@ -340,6 +348,10 @@ namespace GoodEnoughCraft
             hudGo.transform.SetParent(_sessionRoot.transform, false);
             _hud = hudGo.AddComponent<GrayboxHud>();
             _hud.Init(_player, _interactor);
+            _hud.InfoProvider = () => _player != null
+                ? GrayboxHud.FormatCoordinates(
+                    _player.transform.position, SessionSeed)
+                : "";
 
             var touchGo = new GameObject("TouchControls");
             touchGo.transform.SetParent(_sessionRoot.transform, false);
@@ -484,6 +496,35 @@ namespace GoodEnoughCraft
             _wasPointerLocked = false;
             _ui.HideAll();
             SetControlEnabled(true);
+        }
+
+        /// <summary>Creative inventory (Round A): pauses play
+        /// like the pause menu; assignments persist per profile.</summary>
+        public void OpenInventory()
+        {
+            if (_state != State.Playing) return;
+            _state = State.Paused;
+            SetControlEnabled(false);
+            if (_hud != null) _hud.HudEnabled = false;
+            _ui.OpenInventory();
+        }
+
+        public void CloseInventory()
+        {
+            if (_state != State.Paused || !InventoryOpen) return;
+            FlushSettings(); // hotbar assignments are per profile
+            ResumeGame();
+        }
+
+        /// <summary>Pause-menu time buttons. Setting a time
+        /// enables the day/night cycle so the choice is visible
+        /// (cycle off would force permanent noon).</summary>
+        public void SetTimeOfDay(float t)
+        {
+            _timeOfDay = Mathf.Repeat(t, 1f);
+            Settings.dayNightCycle = true;
+            SaveSettings();
+            ApplyDayNight();
         }
 
         public void QuitToTitle()
@@ -829,6 +870,10 @@ namespace GoodEnoughCraft
                     _autosaveTimer = 30f;
                     SaveSession(showToast: false);
                 }
+                bool inventoryPressed =
+                    InputPoller.Pressed("inventory") ||
+                    ConsumeTouchInventory();
+                if (inventoryPressed) { OpenInventory(); return; }
                 bool pausePressed = ConsumeTouchPause() ||
                     (InputPoller.Pressed("pause") &&
                      !_ui.RebindCapturing);
@@ -849,11 +894,24 @@ namespace GoodEnoughCraft
             }
             else if (_state == State.Paused)
             {
-                if (_ui.Current == ShellUi.Screen.Pause &&
+                if (InventoryOpen && !_ui.DialogOpen &&
+                    (InputPoller.Pressed("inventory") ||
+                     InputPoller.Pressed("pause") ||
+                     ConsumeTouchInventory() || ConsumeTouchPause()))
+                    CloseInventory();
+                else if (_ui.Current == ShellUi.Screen.Pause &&
                     !_ui.DialogOpen &&
                     (InputPoller.Pressed("pause") || ConsumeTouchPause()))
                     ResumeGame();
             }
+        }
+
+        private bool ConsumeTouchInventory()
+        {
+            if (TouchState.InventoryPressCount == _inventoryPressSeen)
+                return false;
+            _inventoryPressSeen = TouchState.InventoryPressCount;
+            return true;
         }
 
         private bool ConsumeTouchPause()

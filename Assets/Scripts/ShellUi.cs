@@ -19,7 +19,7 @@ namespace GoodEnoughCraft
     /// </summary>
     public sealed class ShellUi : MonoBehaviour
     {
-        public enum Screen { None, Front, Home, Manage, Settings, Pause }
+        public enum Screen { None, Front, Home, Manage, Settings, Pause, Inventory }
 
         public Screen Current { get; private set; } = Screen.None;
         public bool DialogOpen => _dialogRoot != null && _dialogRoot.activeSelf;
@@ -36,6 +36,9 @@ namespace GoodEnoughCraft
         private Text _toastText;
         private float _toastUntil;
         private string _settingsCategory; // null = root page
+        private string _invCategory = "All";
+        private string _invSearch = "";
+        private int _invSlot; // hotbar slot being assigned
         private Screen _settingsReturn = Screen.Front;
         private string _rebindAction;
         private float _rebindReadyAt;
@@ -663,6 +666,7 @@ namespace GoodEnoughCraft
                 case Screen.Manage: BuildManage(); break;
                 case Screen.Settings: BuildSettings(); break;
                 case Screen.Pause: BuildPause(); break;
+                case Screen.Inventory: BuildInventory(); break;
             }
             SetModalState();
             FocusFirst(_screens[screen]);
@@ -1049,6 +1053,12 @@ namespace GoodEnoughCraft
                         v => { s.hotbarScale = v; _app.SaveSettings(); });
                     MakeSlider(page, "Hotbar text size", s.hotbarTextScale, 0.7f, 1.6f,
                         v => { s.hotbarTextScale = v; _app.SaveSettings(); });
+                    MakeToggle(page, "Show coordinates + seed",
+                        s.showCoordinates, v =>
+                        {
+                            s.showCoordinates = v;
+                            _app.SaveSettings();
+                        });
                     Label(page, "Target marking", 20, TextAnchor.MiddleLeft,
                           TextColor, true);
                     GameObject markingRow = Row(page);
@@ -1302,11 +1312,142 @@ namespace GoodEnoughCraft
             });
         }
 
+        public void OpenInventory()
+        {
+            _invSlot = _app.Interactor != null
+                ? _app.Interactor.SelectedSlot : 0;
+            _invSearch = "";
+            _invCategory = "All";
+            Show(Screen.Inventory);
+        }
+
+        /// <summary>Creative inventory (Round A): categories +
+        /// search, tap a block to assign it to the chosen hotbar
+        /// slot. Assignments persist per profile.</summary>
+        private void BuildInventory()
+        {
+            Transform root = _screens[Screen.Inventory].transform;
+            Clear(root);
+            Transform col = ScrollColumn(root, new Vector2(780, 680),
+                                         "Creative Inventory");
+            // Hotbar slot rows: five across, three on narrow
+            // (five squeezed slots 5/0 off-panel in portrait).
+            int slotsPerRow = NarrowCanvas ? 3 : 5;
+            for (int rowStart = 0; rowStart < Blocks.HotbarSlots;
+                 rowStart += slotsPerRow)
+            {
+                GameObject slotRow = Row(col);
+                for (int i = rowStart;
+                     i < Mathf.Min(rowStart + slotsPerRow,
+                                   Blocks.HotbarSlots); i++)
+                {
+                    int captured = i;
+                    byte assigned = Blocks.HotbarBlock(
+                        _app.Settings, i);
+                    MakeButton(slotRow.transform,
+                        (i == _invSlot ? "● " : "") + ((i + 1) % 10) +
+                        " " + Blocks.Name(assigned), () =>
+                        {
+                            _invSlot = captured;
+                            Show(Screen.Inventory);
+                        }, 15, 56, accent: i == _invSlot);
+                }
+            }
+            int catsPerRow = NarrowCanvas ? 3 : Blocks.Categories.Length;
+            for (int catStart = 0; catStart < Blocks.Categories.Length;
+                 catStart += catsPerRow)
+            {
+                GameObject catRow = Row(col);
+                for (int ci = catStart;
+                     ci < Mathf.Min(catStart + catsPerRow,
+                                    Blocks.Categories.Length); ci++)
+                {
+                string cat = Blocks.Categories[ci];
+                string captured = cat;
+                MakeButton(catRow.transform,
+                    (cat == _invCategory ? "● " : "") + cat, () =>
+                    {
+                        _invCategory = captured;
+                        Show(Screen.Inventory);
+                    }, 16, 52, accent: cat == _invCategory);
+                }
+            }
+            GameObject searchRow = Row(col);
+            InputField search = MakeInput(searchRow.transform,
+                "Search blocks", _invSearch, 32);
+            MakeButton(searchRow.transform, "Search", () =>
+            {
+                _invSearch = (search.text ?? "").Trim();
+                if (_invSearch.Length > 32)
+                    _invSearch = _invSearch.Substring(0, 32);
+                Show(Screen.Inventory);
+            }, 17, 52);
+            MakeButton(searchRow.transform, "Clear", () =>
+            {
+                _invSearch = "";
+                Show(Screen.Inventory);
+            }, 17, 52);
+            var blocks = Blocks.Filter(_invCategory, _invSearch);
+            if (blocks.Count == 0)
+                Label(col, "No blocks match.", 18,
+                      TextAnchor.MiddleCenter, DimColor);
+            int perRow = NarrowCanvas ? 2 : 4;
+            for (int start = 0; start < blocks.Count; start += perRow)
+            {
+                GameObject blockRow = Row(col);
+                for (int i = start;
+                     i < Mathf.Min(start + perRow, blocks.Count); i++)
+                {
+                    byte id = blocks[i];
+                    bool inSlot = Blocks.HotbarBlock(
+                        _app.Settings, _invSlot) == id;
+                    MakeButton(blockRow.transform,
+                        (inSlot ? "● " : "") + Blocks.Name(id) +
+                        "\n" + Blocks.Category(id), () =>
+                        {
+                            if (_app.Interactor != null &&
+                                _app.Interactor.AssignHotbar(_invSlot, id))
+                            {
+                                _app.Interactor.SetSelectedSlot(_invSlot);
+                                _app.SaveSettings();
+                                Toast(Blocks.Name(id) +
+                                      " → slot " +
+                                      ((_invSlot + 1) % 10));
+                            }
+                            Show(Screen.Inventory);
+                        }, 17, 64, accent: inSlot);
+                }
+            }
+            MakeButton(col, "Done", () => _app.CloseInventory(),
+                       22, 60, accent: true);
+        }
+
         private void BuildPause()
         {
-            Transform col = CenteredColumn(Screen.Pause, 460);
-            Label(col, "Paused", 36, TextAnchor.MiddleCenter, TextColor, true);
+            // Scrollable: Round A seed/time rows made the pause
+            // panel taller than a 390px phone landscape screen.
+            Transform root = _screens[Screen.Pause].transform;
+            Clear(root);
+            Transform col = ScrollColumn(root, new Vector2(520, 640),
+                                         "Paused");
             Label(col, _app.SessionLabel, 18, TextAnchor.MiddleCenter, DimColor);
+            Label(col, "Seed: " + _app.SessionSeedText +
+                       "  (" + _app.SessionSeed + ")",
+                  16, TextAnchor.MiddleCenter, DimColor);
+            Label(col, "Time of day", 18, TextAnchor.MiddleCenter,
+                  TextColor, true);
+            GameObject timeRow = Row(col);
+            foreach ((string label, float t) in new[]
+                     { ("Sunrise", 0.25f), ("Noon", 0.5f),
+                       ("Sunset", 0.75f), ("Night", 0.0f) })
+            {
+                float captured = t;
+                MakeButton(timeRow.transform, label, () =>
+                {
+                    _app.SetTimeOfDay(captured);
+                    Toast("Time set: " + label);
+                }, 17, 52);
+            }
             MakeButton(col, "Resume", () => _app.ResumeGame(), 24, 60,
                        accent: true);
             MakeButton(col, "Settings", () => OpenSettings(Screen.Pause), 24, 60);

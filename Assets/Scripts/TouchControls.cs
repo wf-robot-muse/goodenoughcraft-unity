@@ -241,8 +241,24 @@ namespace GoodEnoughCraft
                     return FromSide(20 * s, baseFromBottom + 112 * s, 80 * s);
                 case "lamp":
                     return FromSide(112 * s, baseFromBottom + 112 * s, 80 * s);
+                case "sneak":
+                    // Same thumb spot as DOWN; sneak doubles as
+                    // fly-down, so one button serves both.
+                    return FromSide(132 * s, baseFromBottom, 80 * s);
+                case "pick":
+                    // Top row beside pause/inventory: stacking
+                    // above FLY/LAMP ran off a 390px-tall phone.
+                    return new Rect(left ? w - 236 * s : 168 * s,
+                                    16 * s, 64 * s, 64 * s);
+                case "camera":
+                    return new Rect(left ? w - 312 * s : 244 * s,
+                                    16 * s, 64 * s, 64 * s);
                 case "pause":
                     return new Rect(left ? w - 80 * s : 16 * s,
+                                    16 * s, 64 * s, 64 * s);
+                case "inventory":
+                    // Beside pause, mirrored with it.
+                    return new Rect(left ? w - 160 * s : 92 * s,
                                     16 * s, 64 * s, 64 * s);
                 default: return Rect.zero;
             }
@@ -261,6 +277,7 @@ namespace GoodEnoughCraft
             TouchState.Sprint = false;
             TouchState.JumpHeld = false;
             TouchState.DownHeld = false;
+            TouchState.SneakHeld = false;
             TouchState.Mining = false;
             TouchState.Interacting = false;
         }
@@ -374,6 +391,12 @@ namespace GoodEnoughCraft
                                 TouchState.FlyPressCount++;
                             else if (button == "lamp")
                                 TouchState.LampPressCount++;
+                            else if (button == "inventory")
+                                TouchState.InventoryPressCount++;
+                            else if (button == "pick")
+                                TouchState.PickPressCount++;
+                            else if (button == "camera")
+                                TouchState.CameraPressCount++;
                             continue;
                         }
                         int slot = GrayboxHud.HotbarSlotAt(guiPos, _w, _h);
@@ -474,7 +497,9 @@ namespace GoodEnoughCraft
             foreach (string button in _buttonByTouch.Values)
                 _pressedButtons.Add(button);
             TouchState.JumpHeld = _pressedButtons.Contains("jump");
-            TouchState.DownHeld = _pressedButtons.Contains("down");
+            TouchState.SneakHeld = _pressedButtons.Contains("sneak");
+            TouchState.DownHeld = _pressedButtons.Contains("down") ||
+                                  TouchState.SneakHeld;
 
             // Hold-to-mine: a still pending touch past the
             // threshold digs under the finger (anywhere,
@@ -573,7 +598,8 @@ namespace GoodEnoughCraft
             // Slightly expanded hit rects: fingers are not cursors.
             float pad = 10 * Scale;
             foreach (string name in new[]
-                     { "pause", "fly", "lamp", "jump", "down" })
+                     { "pause", "inventory", "pick", "camera",
+                       "fly", "lamp", "jump", "sneak", "down" })
             {
                 Rect r = ButtonRect(name);
                 r.xMin -= pad; r.xMax += pad;
@@ -625,7 +651,8 @@ namespace GoodEnoughCraft
             var style = new GUIStyle(GUI.skin.label)
             {
                 alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.RoundToInt(20 * Scale),
+                fontSize = Mathf.RoundToInt(
+                    (label.Length > 4 ? 16 : 20) * Scale),
                 fontStyle = FontStyle.Bold,
             };
             style.normal.textColor = Color.white;
@@ -640,7 +667,11 @@ namespace GoodEnoughCraft
             float s = Scale;
             bool flying = IsFlying != null && IsFlying();
             DrawButton("jump", flying ? "UP" : "JUMP");
-            if (flying) DrawButton("down", "DOWN");
+            DrawButton("sneak", flying ? "DOWN" : "SNEAK",
+                       active: TouchState.SneakHeld);
+            DrawButton("pick", "PICK");
+            DrawButton("camera", "CAM");
+            DrawButton("inventory", "BAG");
             DrawButton("fly", flying ? "FLY\nON" : "FLY", active: flying);
             // LAMP shows ON state like FLY (fix round 3: lamp read
             // as not working in daylight — no indicator, subtle

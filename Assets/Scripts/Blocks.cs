@@ -30,6 +30,72 @@ namespace GoodEnoughCraft
 
         public static readonly byte[] Hotbar =
             { Grass, Dirt, Stone, Cobble, Log, Planks, Leaves, Sand, Brick, Glass };
+        public const int HotbarSlots = 10;
+        public static readonly byte[] AllPlaceable =
+            { Grass, Dirt, Stone, Cobble, Log, Planks, Leaves, Sand,
+              Brick, Glass, SnowGrass, Cactus, CoalOre, IronOre,
+              GoldOre, Water };
+        public static readonly string[] Categories =
+            { "All", "Building", "Nature", "Ores", "Decor" };
+
+        public static string Category(byte id)
+        {
+            switch (id)
+            {
+                case Stone: case Cobble: case Planks: case Brick:
+                    return "Building";
+                case Grass: case Dirt: case Log: case Leaves:
+                case Sand: case SnowGrass: case Cactus: case Water:
+                    return "Nature";
+                case CoalOre: case IronOre: case GoldOre:
+                    return "Ores";
+                case Glass:
+                    return "Decor";
+                default: return "All";
+            }
+        }
+
+        public static bool IsPlaceable(byte id) =>
+            id >= Grass && id <= Cactus;
+
+        /// <summary>Creative-inventory filter. Search text is
+        /// untrusted UI input: trimmed and capped before use.</summary>
+        public static System.Collections.Generic.List<byte> Filter(
+            string category, string search)
+        {
+            string q = (search ?? "").Trim();
+            if (q.Length > 32) q = q.Substring(0, 32);
+            var result = new System.Collections.Generic.List<byte>();
+            foreach (byte id in AllPlaceable)
+            {
+                if (!string.IsNullOrEmpty(category) &&
+                    category != "All" && Category(id) != category)
+                    continue;
+                if (q.Length > 0 &&
+                    Name(id).IndexOf(q,
+                        System.StringComparison.OrdinalIgnoreCase) < 0 &&
+                    Category(id).IndexOf(q,
+                        System.StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                result.Add(id);
+            }
+            return result;
+        }
+
+        /// <summary>Per-profile hotbar assignment (Round A),
+        /// validated: invalid/missing entries fall back to the
+        /// default block for that slot.</summary>
+        public static byte HotbarBlock(GameSettings settings, int slot)
+        {
+            int i = slot < 0 ? 0 : slot >= HotbarSlots
+                ? HotbarSlots - 1 : slot;
+            if (settings?.hotbarBlocks != null &&
+                i < settings.hotbarBlocks.Count &&
+                settings.hotbarBlocks[i] >= Grass &&
+                settings.hotbarBlocks[i] <= Cactus)
+                return (byte)settings.hotbarBlocks[i];
+            return Hotbar[i];
+        }
 
         public static string Name(byte id)
         {

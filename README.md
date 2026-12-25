@@ -6,8 +6,12 @@ A first-person voxel sandbox game, ported to **Unity 6.3 LTS
 Godot 4.7 + Voxel Tools). Original code, art, and audio throughout —
 no assets from any other game.
 
-App ID `com.wf.robot.muse.goodenoughcraftunity`. Version line starts
-at v0.1.0. Target platforms: Windows, Android (Fire HD 10), WebGL,
+App ID `com.wf.robot.muse.goodenoughcraftunity`. Current version
+v0.2.0 (Round A — Minecraft feel: creative inventory with
+categories/search and per-profile 10-slot hotbar assignments,
+pick-block, sneak with edge protection, third-person back/front
+camera with blocky avatar, hold-repeat placing, toggleable
+coordinates/seed HUD, pause-menu time buttons). Target platforms: Windows, Android (Fire HD 10), WebGL,
 Linux. Scope and process state live in [PLAN.md](PLAN.md) — the port
 runs as six gated loops (vision, graybox feel, content + shell,
 visuals, juice + audio, broken-check) with owner signoff at each

@@ -27,6 +27,10 @@ namespace GoodEnoughCraft
             ("move_right", "Move right"),
             ("jump", "Jump / swim up"),
             ("sprint", "Sprint"),
+            ("sneak", "Sneak / fly down"),
+            ("inventory", "Creative inventory"),
+            ("pick_block", "Pick block"),
+            ("camera_toggle", "Camera view (1st/3rd)"),
             ("fly_toggle", "Toggle fly"),
             ("fly_up", "Fly up"),
             ("fly_down", "Fly down"),
@@ -56,12 +60,20 @@ namespace GoodEnoughCraft
                 ["move_left"] = new[] { "key:A", "padaxis:LeftStickX-" },
                 ["move_right"] = new[] { "key:D", "padaxis:LeftStickX+" },
                 ["jump"] = new[] { "key:Space", "pad:South" },
-                ["sprint"] = new[] { "key:LeftShift", "key:RightShift", "pad:LeftStick" },
+                // Round A Minecraft defaults: Shift sneaks,
+                // Ctrl or double-tap W sprints. (Ctrl+W closes
+                // browser tabs, so double-tap W is the WebGL
+                // sprint; Ctrl works in native builds.)
+                ["sprint"] = new[] { "key:LeftCtrl", "key:RightCtrl", "pad:LeftStick" },
+                ["sneak"] = new[] { "key:LeftShift", "key:RightShift", "pad:East" },
+                ["inventory"] = new[] { "key:E", "pad:West" },
+                ["pick_block"] = new[] { "mouse:Middle", "pad:DpadUp" },
+                ["camera_toggle"] = new[] { "key:F5", "pad:DpadDown" },
                 ["fly_toggle"] = new[] { "key:F", "pad:North" },
                 ["fly_up"] = new[] { "key:Space", "pad:RightShoulder" },
                 // Godot default is Ctrl; Unity WebGL uses C because
                 // Ctrl+W closes the browser tab (Loop 2 decision).
-                ["fly_down"] = new[] { "key:C", "pad:LeftShoulder" },
+                ["fly_down"] = new[] { "key:C", "key:LeftShift", "key:RightShift", "pad:LeftShoulder" },
                 ["flashlight"] = new[] { "key:L", "pad:RightStick" },
                 ["mine"] = new[] { "mouse:Left", "pad:RightTrigger" },
                 ["place"] = new[] { "mouse:Right", "pad:LeftTrigger" },
@@ -178,6 +190,9 @@ namespace GoodEnoughCraft
                 // fly-up (context decides).
                 if ((action == "jump" && id == "fly_up") ||
                     (action == "fly_up" && id == "jump")) continue;
+                // Shift = sneak and fly-down (Minecraft creative).
+                if ((action == "sneak" && id == "fly_down") ||
+                    (action == "fly_down" && id == "sneak")) continue;
                 if (EffectiveSpecs(settings, id).Contains(spec))
                     return id;
             }
@@ -217,6 +232,7 @@ namespace GoodEnoughCraft
                 case "key":
                     if (value.StartsWith("Digit")) return value.Substring(5);
                     if (value == "LeftShift" || value == "RightShift") return "Shift";
+                    if (value == "LeftCtrl" || value == "RightCtrl") return "Ctrl";
                     return value;
                 case "mouse":
                     return value == "ScrollUp" ? "Wheel up"

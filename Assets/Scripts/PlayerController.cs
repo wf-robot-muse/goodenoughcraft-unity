@@ -23,6 +23,28 @@ namespace GoodEnoughCraft
         public const float MaxFallSpeed = 45.0f;
         public const float Reach = 8.0f; // Bedrock touch creative is 11.5; kept, flagged to Wade
         public const float EyeHeight = 1.62f;
+        public const float SneakEyeHeight = 1.27f; // Minecraft sneak eye
+        public const float SneakSpeed = 1.31f; // Minecraft sneak ~1.3
+        public enum CameraMode { First, ThirdBack, ThirdFront }
+        public CameraMode CamMode { get; private set; }
+        public bool Sneaking { get; private set; }
+        public bool AvatarVisible => _avatar != null && _avatar.activeSelf;
+        /// <summary>Look anchor/direction for targeting: always
+        /// the player's eyes, even in third person (the camera
+        /// itself sits behind/in front).</summary>
+        public Vector3 LookOrigin => transform.position +
+            Vector3.up * (Sneaking ? SneakEyeHeight : EyeHeight);
+        public Vector3 LookDirection =>
+            Quaternion.Euler(_pitch, _yaw, 0f) * Vector3.forward;
+        public static CameraMode NextCameraMode(CameraMode m) =>
+            m == CameraMode.First ? CameraMode.ThirdBack
+            : m == CameraMode.ThirdBack ? CameraMode.ThirdFront
+            : CameraMode.First;
+        /// <summary>Camera pull-in distance: desired distance
+        /// shortened so the camera never clips inside a block.</summary>
+        public static float CameraDistance(float desired, float hitDistance) =>
+            hitDistance < 0f ? desired
+            : Mathf.Clamp(hitDistance - 0.3f, 0.3f, desired);
         public const float MaxFlyHeight =
             TerrainGenerator.WorldHeight + 32f;
         public const float TouchSensitivity = GameSettings.DefaultTouchSensitivity; // 0.06 deg/px default (was 0.14, then 0.09; Wade 2026-12-17 still too sensitive, now slider-adjustable)
@@ -67,6 +89,12 @@ namespace GoodEnoughCraft
         private Vector3 _spawn;
         private int _flyPressSeen;
         private int _lampPressSeen;
+        private int _cameraPressSeen;
+        private GameObject _avatar;
+        private MeshRenderer _avatarHeld;
+        private float _lastForwardPressAt = -10f;
+        private bool _doubleTapSprint;
+        private bool _wasForwardHeld;
 
         public void Init(VoxelWorld world, Vector3 spawn)
         {
@@ -111,6 +139,127 @@ namespace GoodEnoughCraft
             _flashlight.shadowNearPlane = 0.1f;
             _flashlight.shadowStrength = 1f;
             _flashlight.enabled = false;
+            BuildAvatar();
+        }
+
+        /// <summary>Simple blocky avatar (Round A third person):
+        /// head/torso/arms/legs + held block, hidden in first
+        /// person so it never blocks the view.</summary>
+        private void BuildAvatar()
+        {
+            _avatar = new GameObject("Avatar");
+            _avatar.transform.SetParent(transform, false);
+            Material Mat(Color c)
+            {
+                // Voxel shader colours by VERTEX colour; material
+                // colour alone renders white (screenshot proof).
+                Shader sh = Resources.Load<Shader>("GrayboxVertexColor");
+                var m = new Material(sh);
+                m.SetFloat("_Alpha", 1f);
+                return m;
+            }
+            void Paint(GameObject go, Color c)
+            {
+                MeshFilter mf = go.GetComponent<MeshFilter>();
+                Mesh mesh = Instantiate(mf.sharedMesh);
+                var colors = new Color[mesh.vertexCount];
+                for (int i = 0; i < colors.Length; i++) colors[i] = c;
+                mesh.colors = colors;
+                mf.sharedMesh = mesh;
+            }
+            void Box(string name, Vector3 pos, Vector3 scale, Color c)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                go.name = name;
+                Destroy(go.GetComponent<Collider>());
+                go.transform.SetParent(_avatar.transform, false);
+                go.transform.localPosition = pos;
+                go.transform.localScale = scale;
+                go.GetComponent<MeshRenderer>().sharedMaterial = Mat(c);
+                Paint(go, c);
+            }
+            Box("Head", new Vector3(0, 1.62f, 0),
+                new Vector3(0.5f, 0.5f, 0.5f), new Color(0.95f, 0.62f, 0.38f));
+            Box("Torso", new Vector3(0, 1.05f, 0),
+                new Vector3(0.55f, 0.7f, 0.3f), new Color(0.05f, 0.45f, 0.75f));
+            Box("ArmL", new Vector3(-0.42f, 1.05f, 0),
+                new Vector3(0.22f, 0.7f, 0.22f), new Color(0.05f, 0.45f, 0.75f));
+            Box("ArmR", new Vector3(0.42f, 1.05f, 0),
+                new Vector3(0.22f, 0.7f, 0.22f), new Color(0.95f, 0.62f, 0.38f));
+            Box("LegL", new Vector3(-0.16f, 0.35f, 0),
+                new Vector3(0.26f, 0.7f, 0.26f), new Color(0.15f, 0.20f, 0.70f));
+            Box("LegR", new Vector3(0.16f, 0.35f, 0),
+                new Vector3(0.26f, 0.7f, 0.26f), new Color(0.15f, 0.20f, 0.70f));
+            var held = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            held.name = "AvatarHeld";
+            Destroy(held.GetComponent<Collider>());
+            held.transform.SetParent(_avatar.transform, false);
+            held.transform.localPosition = new Vector3(0.55f, 0.75f, 0.25f);
+            held.transform.localScale = Vector3.one * 0.32f;
+            _avatarHeld = held.GetComponent<MeshRenderer>();
+            _avatarHeld.sharedMaterial = Mat(Blocks.HudColor(Blocks.Grass));
+            Paint(held, Blocks.HudColor(Blocks.Grass));
+            _avatar.SetActive(false);
+        }
+
+        public void SetAvatarHeldBlock(byte id)
+        {
+            if (_avatarHeld == null) return;
+            MeshFilter mf = _avatarHeld.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) return;
+            Mesh mesh = mf.sharedMesh;
+            var colors = new Color[mesh.vertexCount];
+            Color c = Blocks.HudColor(id);
+            for (int i = 0; i < colors.Length; i++) colors[i] = c;
+            mesh.colors = colors;
+        }
+
+        public void CycleCamera()
+        {
+            CamMode = NextCameraMode(CamMode);
+            ApplyCameraMode();
+        }
+
+        public void SetCameraMode(CameraMode mode)
+        {
+            CamMode = mode;
+            ApplyCameraMode();
+        }
+
+        /// <summary>Position/rotate the eye camera for the mode,
+        /// with voxel collision pull-in. Avatar shows only in
+        /// third person; the first-person held block is hidden
+        /// by the interactor in third person.</summary>
+        public void ApplyCameraMode()
+        {
+            if (Eye == null) return;
+            if (_avatar != null)
+                _avatar.SetActive(CamMode != CameraMode.First);
+            float eyeH = Sneaking ? SneakEyeHeight : EyeHeight;
+            if (CamMode == CameraMode.First)
+            {
+                Eye.transform.localPosition = new Vector3(0f, eyeH, 0f);
+                Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+                return;
+            }
+            Vector3 anchor = LookOrigin;
+            Vector3 dir = LookDirection;
+            Vector3 offsetDir = CamMode == CameraMode.ThirdBack ? -dir : dir;
+            const float desired = 4.0f;
+            float dist = desired;
+            if (_world != null)
+            {
+                RayHit hit = VoxelRaycast.Cast(_world.GetBlock,
+                    anchor, offsetDir, desired);
+                if (hit.Hit)
+                    dist = CameraDistance(desired, hit.Distance);
+            }
+            Vector3 camWorld = anchor + offsetDir * dist +
+                               Vector3.up * 0.2f;
+            Eye.transform.position = camWorld;
+            Eye.transform.rotation = CamMode == CameraMode.ThirdBack
+                ? Quaternion.Euler(_pitch, _yaw, 0f)
+                : Quaternion.Euler(-_pitch, _yaw + 180f, 0f);
         }
 
         public void SetFlashlight(bool on)
@@ -271,6 +420,12 @@ namespace GoodEnoughCraft
                 lampPressed = true;
             }
             if (lampPressed) SetFlashlight(!FlashlightOn);
+            if (InputPoller.Pressed("camera_toggle")) CycleCamera();
+            if (TouchState.CameraPressCount != _cameraPressSeen)
+            {
+                _cameraPressSeen = TouchState.CameraPressCount;
+                CycleCamera();
+            }
             Keyboard keyboard = Keyboard.current;
             if (keyboard != null && keyboard.rKey.wasPressedThisFrame)
                 Respawn();
@@ -300,7 +455,8 @@ namespace GoodEnoughCraft
             SmoothLook(_yaw, _pitch, _targetYaw, _targetPitch,
                        Time.deltaTime, out _yaw, out _pitch);
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
-            Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+            if (CamMode == CameraMode.First)
+                Eye.transform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
 
             // Never fall through ungenerated chunks.
             if (!_world.IsLoadedAt(transform.position)) return;
@@ -313,10 +469,27 @@ namespace GoodEnoughCraft
                            transform.forward * moveInput.y;
             if (Flying)
                 wish = FlyWish(moveInput, _yaw, _pitch);
-            bool sprint = InputPoller.Held("sprint") || TouchState.Sprint;
+            // Round A: Shift sneak (hold), Ctrl or double-tap W
+            // sprint. Double-tap sprint latches until forward is
+            // released or sneak starts (Minecraft).
+            bool forwardHeld = InputPoller.Held("move_forward");
+            if (forwardHeld && !_wasForwardHeld)
+            {
+                if (TouchControls.IsDoubleTap(_lastForwardPressAt, Time.time))
+                    _doubleTapSprint = true;
+                _lastForwardPressAt = Time.time;
+            }
+            if (!forwardHeld) _doubleTapSprint = false;
+            _wasForwardHeld = forwardHeld;
+            Sneaking = InputPoller.Held("sneak") || TouchState.SneakHeld;
+            if (Sneaking) _doubleTapSprint = false;
+            bool sprint = !Sneaking &&
+                (InputPoller.Held("sprint") || TouchState.Sprint ||
+                 _doubleTapSprint);
             bool jump = InputPoller.Held("jump") || TouchState.JumpHeld;
             bool flyUp = InputPoller.Held("fly_up") || TouchState.JumpHeld;
-            bool flyDown = InputPoller.Held("fly_down") || TouchState.DownHeld;
+            bool flyDown = InputPoller.Held("fly_down") ||
+                           TouchState.DownHeld || Sneaking;
             bool autoJump = settings != null &&
                             settings.AutoJumpEffective(touchActive);
             // Auto-jump setting genuinely controls one-block step-up
@@ -348,7 +521,9 @@ namespace GoodEnoughCraft
             else
             {
                 bool inWater = InWater();
-                float speed = sprint ? SprintSpeed : WalkSpeed;
+                float speed = Sneaking && _controller.isGrounded
+                    ? SneakSpeed
+                    : sprint ? SprintSpeed : WalkSpeed;
                 if (inWater) speed *= 0.51f; // Minecraft surface swim ~2.2 (4.317*0.51)
                 // Grounded: snappy but not instant. Air: limited
                 // authority so jumps keep their arc.
@@ -390,6 +565,12 @@ namespace GoodEnoughCraft
                                        _velocity.z);
             }
 
+            // Sneak edge protection (Minecraft): while sneaking
+            // on the ground, horizontal movement that would take
+            // the player past a supported edge is cancelled per
+            // axis, so you can build over a drop without falling.
+            if (Sneaking && !Flying && _controller.isGrounded)
+                velocity = EdgeGuard(velocity, dt);
             // Substep so a frame hitch cannot tunnel through blocks.
             int steps = Mathf.Max(1, Mathf.CeilToInt(velocity.magnitude * dt / 0.4f));
             for (int i = 0; i < steps; i++)
@@ -429,8 +610,11 @@ namespace GoodEnoughCraft
             _wasInWater = inWaterNow;
             _landDip = Mathf.Lerp(_landDip, 0f,
                                   1f - Mathf.Exp(-9f * dt));
-            Eye.transform.localPosition =
-                new Vector3(0f, EyeHeight - _landDip, 0f);
+            if (CamMode == CameraMode.First)
+                Eye.transform.localPosition = new Vector3(0f,
+                    (Sneaking ? SneakEyeHeight : EyeHeight) - _landDip, 0f);
+            else
+                ApplyCameraMode();
 
             // World border: hard clamp both axes (walk/fly/swim).
             Vector3 clamped = WorldBorder.ClampPosition(
@@ -452,6 +636,51 @@ namespace GoodEnoughCraft
                 if (_verticalVelocity > 0f) _verticalVelocity = 0f;
             }
             if (FlashlightOn) UpdateFlashlightGlobals();
+        }
+
+        /// <summary>True when a solid block supports a point
+        /// just below foot level.</summary>
+        public bool SupportedAt(Vector3 pos)
+        {
+            int x = Mathf.FloorToInt(pos.x);
+            int z = Mathf.FloorToInt(pos.z);
+            int y = Mathf.FloorToInt(pos.y - 0.1f);
+            return Blocks.IsSolid(_world.GetBlock(x, y, z));
+        }
+
+        /// <summary>Cancel horizontal velocity axes that would
+        /// move the sneaking player off supported ground.
+        /// Pure-ish seam: support check is injectable for tests
+        /// via EdgeGuardCore.</summary>
+        public Vector3 EdgeGuard(Vector3 velocity, float dt) =>
+            EdgeGuardCore(transform.position, velocity, dt, SupportedAt);
+
+        public static Vector3 EdgeGuardCore(Vector3 pos, Vector3 velocity,
+            float dt, System.Func<Vector3, bool> supported)
+        {
+            // Probe the leading footprint edge in the movement
+            // direction: the whole leading edge must stay over
+            // supported ground (centre-overhang leaning is what
+            // makes sneak feel like it will drop you).
+            bool Supported(Vector3 c, Vector3 v)
+            {
+                float lx = v.x > 0.001f ? 0.3f
+                         : v.x < -0.001f ? -0.3f : 0f;
+                float lz = v.z > 0.001f ? 0.3f
+                         : v.z < -0.001f ? -0.3f : 0f;
+                return supported(c + new Vector3(lx, 0f, lz)) &&
+                       supported(c + new Vector3(lx, 0f, -lz)) &&
+                       supported(c + new Vector3(-lx, 0f, lz));
+            }
+            Vector3 next = pos + new Vector3(velocity.x, 0f, velocity.z) * dt;
+            if (Supported(next, velocity)) return velocity;
+            Vector3 xOnly = pos + new Vector3(velocity.x, 0f, 0f) * dt;
+            Vector3 zOnly = pos + new Vector3(0f, 0f, velocity.z) * dt;
+            if (!Supported(xOnly, new Vector3(velocity.x, 0f, 0f)))
+                velocity.x = 0f;
+            if (!Supported(zOnly, new Vector3(0f, 0f, velocity.z)))
+                velocity.z = 0f;
+            return velocity;
         }
 
         /// <summary>Auto-jump trigger: solid block at foot level ahead,
@@ -507,6 +736,7 @@ namespace GoodEnoughCraft
         public static Vector2 LookDelta;    // pixels, consumed by player
         public static bool JumpHeld;
         public static bool DownHeld;
+        public static bool SneakHeld;
         // Latched press events (counters, consumed by readers).
         // One-frame bools cleared by the producer raced with reader
         // Update order and could be cleared before ever being read
@@ -515,6 +745,9 @@ namespace GoodEnoughCraft
         public static int FlyPressCount;
         public static int LampPressCount;
         public static int PausePressCount;
+        public static int InventoryPressCount;
+        public static int PickPressCount;
+        public static int CameraPressCount;
         public static int PlaceTapCount;
         public static int HotbarTapCount;
         public static bool Mining;          // hold-to-mine in progress
@@ -527,7 +760,8 @@ namespace GoodEnoughCraft
         {
             Active = false;
             MoveAxes = Vector2.zero;
-            Sprint = JumpHeld = DownHeld = Mining = Interacting = false;
+            Sprint = JumpHeld = DownHeld = SneakHeld = Mining =
+                Interacting = false;
             LookDelta = Vector2.zero;
             // SeenEver and press counters intentionally survive.
         }

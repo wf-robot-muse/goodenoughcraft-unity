@@ -872,11 +872,138 @@ namespace GoodEnoughCraft
                     Screen.width, Screen.height);
                 yield return null;
             }
+            // ---- Round A proof: inventory, pick, sneak,
+            // third person, place repeat, coordinates ----
+            _app.PrepareShotView(night: false, flashlight: false);
+            yield return null;
+            _app.OpenInventory();
+            yield return Shot("inventory");
+            AuditButtons("inventory");
+            AuditSelections("inventory");
+            foreach (Button b in FindObjectsByType<Button>(
+                         FindObjectsSortMode.None))
+            {
+                Text t = b.GetComponentInChildren<Text>();
+                if (t != null && t.text.Contains("Gold Ore") &&
+                    b.gameObject.activeInHierarchy)
+                {
+                    ExecuteEvents.Execute(b.gameObject,
+                        new PointerEventData(EventSystem.current),
+                        ExecuteEvents.pointerClickHandler);
+                    break;
+                }
+            }
+            yield return null;
+            Debug.Log("GEC-ROUND-A inventory assigned slot0=" +
+                      Blocks.Name(Blocks.HotbarBlock(
+                          _app.Settings, 0)) +
+                      " selected=" +
+                      Blocks.Name(_app.Interactor.SelectedBlock));
+            yield return Shot("inventory-assigned");
+            _app.CloseInventory();
+            yield return new WaitForSecondsRealtime(0.5f);
+            Debug.Log("GEC-ROUND-A inventory closed screen=" +
+                      _app.Ui.Current);
+            // Pick-block + place-repeat chain at the stone pad.
+            if (_app.Player != null)
+            {
+                int surf3 = TerrainGenerator.SurfaceHeight(
+                    TerrainGenerator.SpawnX, TerrainGenerator.SpawnZ);
+                _app.Player.RestoreState(
+                    new Vector3(TerrainGenerator.SpawnX + 0.5f,
+                                surf3 + 4f,
+                                TerrainGenerator.SpawnZ + 0.5f),
+                    180f, 70f, true, false);
+                yield return null;
+                yield return null;
+                bool picked = _app.Interactor.CurrentHit.Hit &&
+                    _app.Interactor.PickBlock(
+                        _app.Interactor.CurrentHit.Id);
+                int placedBefore = _app.Interactor.BlocksPlacedCount;
+                for (int i = 0; i < 3; i++)
+                {
+                    _app.Interactor.DebugTryPlace();
+                    yield return new WaitForSecondsRealtime(
+                        BlockInteractor.PlaceRepeatSeconds);
+                    yield return null;
+                }
+                Debug.Log("GEC-ROUND-A pick=" + picked +
+                          " selected=" +
+                          Blocks.Name(_app.Interactor.SelectedBlock) +
+                          " placeRepeatDelta=" +
+                          (_app.Interactor.BlocksPlacedCount -
+                           placedBefore));
+            }
+            // Sneak hold via touch button + coordinates HUD.
+            _app.PrepareShotView(night: false, flashlight: false);
+            _app.Player.RestoreState(_app.Player.transform.position,
+                180f, 20f, false, false);
+            if (_app.Touch != null)
+            {
+                bool leftH = _app.Settings.leftHanded;
+                Vector2 sneakPos = GuiCenterToTouch(
+                    TouchControls.ButtonRect("sneak", Screen.width,
+                        Screen.height, leftH));
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(31,
+                        TouchSamplePhase.Began, sneakPos) },
+                    Screen.width, Screen.height);
+                yield return null;
+                yield return null;
+                Debug.Log("GEC-ROUND-A sneakHeld=" +
+                          TouchState.SneakHeld + " sneaking=" +
+                          _app.Player.Sneaking + " coords=" +
+                          GrayboxHud.FormatCoordinates(
+                              _app.Player.transform.position,
+                              _app.SessionSeed));
+                yield return Shot("game-sneak-coords");
+                _app.Touch.SimulateTouches(
+                    new[] { new TouchSample(31,
+                        TouchSamplePhase.Ended, sneakPos) },
+                    Screen.width, Screen.height);
+                yield return null;
+            }
+            // Third person back + front (avatar visible).
+            _app.PrepareShotView(night: false, flashlight: false);
+            _app.Player.SetCameraMode(
+                PlayerController.CameraMode.ThirdBack);
+            yield return null;
+            Debug.Log("GEC-ROUND-A camBack avatar=" +
+                      _app.Player.AvatarVisible + " heldVisible=" +
+                      _app.Interactor.HeldBlockVisible);
+            yield return Shot("game-third-back");
+            _app.Player.SetCameraMode(
+                PlayerController.CameraMode.ThirdFront);
+            yield return null;
+            yield return Shot("game-third-front");
+            _app.Player.SetCameraMode(
+                PlayerController.CameraMode.First);
+            yield return null;
+            Debug.Log("GEC-ROUND-A camFirst avatar=" +
+                      _app.Player.AvatarVisible);
             _app.PrepareShotView(night: false, flashlight: false);
             _app.PauseGame();
             yield return Shot("pause");
             AuditButtons("pause");
             AuditSelections("pause");
+            foreach (Button b in FindObjectsByType<Button>(
+                         FindObjectsSortMode.None))
+            {
+                Text t = b.GetComponentInChildren<Text>();
+                if (t != null && t.text == "Night" &&
+                    b.gameObject.activeInHierarchy)
+                {
+                    ExecuteEvents.Execute(b.gameObject,
+                        new PointerEventData(EventSystem.current),
+                        ExecuteEvents.pointerClickHandler);
+                    break;
+                }
+            }
+            yield return null;
+            Debug.Log("GEC-ROUND-A pauseTime night=" +
+                      _app.TimeOfDay.ToString("F2") +
+                      " seed=" + _app.SessionSeedText);
+            _app.SetTimeOfDay(0.5f);
             // End-to-end basic-functionality session proof (Wade:
             // basic normal functionality, Minecraft-mimic):
             // pause -> resume -> save -> quit -> continue.

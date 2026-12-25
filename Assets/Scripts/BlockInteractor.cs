@@ -25,7 +25,10 @@ namespace GoodEnoughCraft
         /// so the block reads highlighted but texture stays
         /// visible.</summary>
         public const float HighlightAlpha = 0.16f;
-        /// <summary>Held place repeat (was 0.22s).</summary>
+        /// <summary>Held place repeat 0.18s (Minecraft use-
+        /// repeat is 4 ticks = 0.20s; 0.18 keeps the proven
+        /// low-latency feel from the dig/place rounds).
+        /// Digging stays intentional one-block, unchanged.</summary>
         public const float PlaceRepeatSeconds = 0.18f;
         /// <summary>Held-block opacity (Wade 2026-12-15: block
         /// helps but make it more transparent so he can see
@@ -40,7 +43,11 @@ namespace GoodEnoughCraft
         private readonly DigSession _dig = new DigSession();
 
         public int SelectedSlot { get; private set; }
-        public byte SelectedBlock => Blocks.Hotbar[SelectedSlot];
+        public byte SelectedBlock =>
+            Blocks.HotbarBlock(InputPoller.Settings, SelectedSlot);
+        /// <summary>Harness: total blocks placed.</summary>
+        public int BlocksPlacedCount { get; private set; }
+        private int _pickPressSeen;
         public float MineProgress => _dig.Progress;
         /// <summary>Harness: crack stage shown (-1 = none).</summary>
         public int CrackStageShown =>
@@ -92,6 +99,7 @@ namespace GoodEnoughCraft
         private Mesh _heldMesh;
         private Material _heldMaterial;
         private int _heldSlot = -1;
+        private byte _heldBlockId;
         private float _swing; // 0..1 place/mine swing animation
         private bool _swingOneShot;
         private bool _swingHeld;
@@ -252,9 +260,12 @@ namespace GoodEnoughCraft
 
         private void RefreshHeldBlock()
         {
-            if (_heldSlot == SelectedSlot && _heldMesh != null) return;
-            _heldSlot = SelectedSlot;
             byte id = SelectedBlock;
+            if (_heldSlot == SelectedSlot && _heldBlockId == id &&
+                _heldMesh != null) return;
+            _heldSlot = SelectedSlot;
+            _heldBlockId = id;
+            if (_player != null) _player.SetAvatarHeldBlock(id);
             var verts = new System.Collections.Generic.List<Vector3>();
             var norms = new System.Collections.Generic.List<Vector3>();
             var cols = new System.Collections.Generic.List<Color>();
@@ -291,6 +302,37 @@ namespace GoodEnoughCraft
             // 2026-12-14: held block visible at all times,
             // Minecraft-style), not next frame.
             if (_heldBlock != null) RefreshHeldBlock();
+        }
+
+        /// <summary>Assign a block to a hotbar slot (creative
+        /// inventory). Persists per profile via settings;
+        /// caller saves settings.</summary>
+        public bool AssignHotbar(int slot, byte id)
+        {
+            if (slot < 0 || slot >= Blocks.HotbarSlots ||
+                !Blocks.IsPlaceable(id)) return false;
+            GameSettings settings = InputPoller.Settings;
+            if (settings == null) return false;
+            settings.Validate();
+            settings.hotbarBlocks[slot] = id;
+            _heldSlot = -1; // force held-block refresh
+            RefreshHeldBlock();
+            return true;
+        }
+
+        /// <summary>Pick-block: copy targeted block into the
+        /// selected slot (Minecraft middle-click / PICK button).
+        /// If it is already on the hotbar, select that slot.</summary>
+        public bool PickBlock(byte id)
+        {
+            if (!Blocks.IsPlaceable(id)) return false;
+            for (int i = 0; i < Blocks.HotbarSlots; i++)
+                if (Blocks.HotbarBlock(InputPoller.Settings, i) == id)
+                {
+                    SetSelectedSlot(i);
+                    return true;
+                }
+            return AssignHotbar(SelectedSlot, id);
         }
 
         // Harness diagnostics: held-block viewmodel state.
@@ -382,7 +424,9 @@ namespace GoodEnoughCraft
         private void Update()
         {
             if (_heldBlock != null)
-                _heldBlock.SetActive(ControlEnabled);
+                _heldBlock.SetActive(ControlEnabled &&
+                    _player.CamMode ==
+                        PlayerController.CameraMode.First);
             if (!ControlEnabled)
             {
                 _outline.SetActive(false);
@@ -408,9 +452,18 @@ namespace GoodEnoughCraft
                     SetSelectedSlot(TouchState.HotbarTapped);
             }
 
-            Transform eye = _player.Eye.transform;
-            CurrentHit = VoxelRaycast.Cast(_world.GetBlock, eye.position,
-                                           eye.forward, PlayerController.Reach);
+            CurrentHit = VoxelRaycast.Cast(_world.GetBlock,
+                _player.LookOrigin, _player.LookDirection,
+                PlayerController.Reach);
+            // Pick-block: middle-click / pad / touch PICK button.
+            if (InputPoller.Pressed("pick_block") &&
+                CurrentHit.Hit)
+                PickBlock(CurrentHit.Id);
+            if (TouchState.PickPressCount != _pickPressSeen)
+            {
+                _pickPressSeen = TouchState.PickPressCount;
+                if (CurrentHit.Hit) PickBlock(CurrentHit.Id);
+            }
             // Touch mining targets the block under the finger.
             RayHit touchHit = default;
             bool touchTarget = TouchState.Mining || TouchState.Interacting;
@@ -566,19 +619,21 @@ namespace GoodEnoughCraft
                 _highlight.transform.localScale = Vector3.one * pulse;
             }
 
-            // Placing: mouse/key hold repeat, pad one-press, touch tap.
+            // Placing: hold-repeat at Minecraft rate on
+            // mouse/key/pad; touch tap places (buffered).
             bool placeHeld =
                 (mouseActive && InputPoller.HeldByCategory(
                     "place", InputPoller.SpecCategory.Mouse)) ||
                 InputPoller.HeldByCategory(
-                    "place", InputPoller.SpecCategory.Key);
-            if (InputPoller.Pressed("place")) _placeCooldown = 0f;
+                    "place", InputPoller.SpecCategory.Key) ||
+                padPlace;
+            if (InputPoller.Pressed("place") || padPlacePressed)
+                _placeCooldown = 0f;
             if (placeHeld && hasTarget && _placeCooldown <= 0f)
             {
                 if (TryPlace(CurrentHit)) _placeCooldown = PlaceRepeat;
+                else _placeCooldown = 0.05f; // retry soon, no spam
             }
-            if (padPlacePressed && hasTarget)
-                TryPlace(CurrentHit);
             // Every tap places (Minecraft chain-tapping): consume
             // the full count delta, not one per frame.
             while (TouchState.PlaceTapCount != _placeTapSeen)
@@ -589,6 +644,10 @@ namespace GoodEnoughCraft
                     TryPlace(tapHit);
             }
         }
+
+        /// <summary>Harness: one place attempt at current target.</summary>
+        public bool DebugTryPlace() =>
+            CurrentHit.Hit && TryPlace(CurrentHit);
 
         private bool TryPlace(RayHit hit)
         {
@@ -604,6 +663,7 @@ namespace GoodEnoughCraft
             {
                 _world.SetBlockAndRemesh(cell.x, cell.y, cell.z, SelectedBlock);
                 OnEdit?.Invoke();
+                BlocksPlacedCount++;
                 OnBlockPlaced?.Invoke(SelectedBlock,
                     new Vector3(cell.x, cell.y, cell.z) +
                     Vector3.one * 0.5f);

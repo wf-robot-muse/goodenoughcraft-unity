@@ -11,6 +11,12 @@ namespace GoodEnoughCraft
     {
         public bool HudEnabled { get; set; }
         public bool SuppressClickOverlay { get; set; }
+        /// <summary>Coordinates/seed line (Round A), set by GameApp.</summary>
+        public System.Func<string> InfoProvider;
+        public static string FormatCoordinates(Vector3 pos, int seed) =>
+            $"XYZ: {Mathf.FloorToInt(pos.x)} / " +
+            $"{Mathf.FloorToInt(pos.y)} / {Mathf.FloorToInt(pos.z)}" +
+            $"   Seed: {seed}";
 
         private PlayerController _player;
         private BlockInteractor _interactor;
@@ -168,7 +174,7 @@ namespace GoodEnoughCraft
                     rect.width - 2 * pad, rect.height - 2 * pad);
                 if (_atlas != null)
                 {
-                    Vector2Int tile = Blocks.Tile(Blocks.Hotbar[i], 0);
+                    Vector2Int tile = Blocks.Tile(Blocks.HotbarBlock(settings, i), 0);
                     var texCoords = new Rect(
                         tile.x / (float)Blocks.AtlasCols,
                         1f - (tile.y + 1) / (float)Blocks.AtlasRows,
@@ -176,7 +182,7 @@ namespace GoodEnoughCraft
                     GUI.DrawTextureWithTexCoords(inner, _atlas, texCoords);
                 }
                 else
-                    Fill(inner, Blocks.HudColor(Blocks.Hotbar[i]));
+                    Fill(inner, Blocks.HudColor(Blocks.HotbarBlock(settings, i)));
                 if (!TouchState.Active)
                 {
                     labelStyle.normal.textColor = Color.white;
@@ -197,6 +203,28 @@ namespace GoodEnoughCraft
             labelStyle.normal.textColor = new Color(1f, 0.90f, 0.45f);
             GUI.Label(nameRect, selName, labelStyle);
 
+            // Coordinates + seed (toggleable, Settings > Interface).
+            if (settings != null && settings.showCoordinates &&
+                InfoProvider != null)
+            {
+                var coordStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = Mathf.RoundToInt(17 * scale),
+                    fontStyle = FontStyle.Bold,
+                };
+                coordStyle.normal.textColor = Color.white;
+                string info = InfoProvider();
+                float infoW = Mathf.Max(260f * scale,
+                    info.Length * 11.5f * scale);
+                float infoY = TouchState.Active ? 92f * scale
+                    : 88f * scale;
+                Fill(new Rect(6 * scale, infoY, infoW, 30 * scale),
+                     new Color(0f, 0f, 0f, 0.45f));
+                GUI.Label(new Rect(12 * scale, infoY + 3 * scale,
+                                   infoW - 8 * scale, 26 * scale),
+                          info, coordStyle);
+            }
+
             // Help strip (desktop/gamepad only; touch has buttons).
             if (!TouchState.Active)
             {
@@ -214,8 +242,8 @@ namespace GoodEnoughCraft
                           $"GoodEnoughCraft   [{mode}]", helpStyle);
                 helpStyle.fontSize = Mathf.RoundToInt(12 * menuScale);
                 GUI.Label(new Rect(12 * scale, 34 * scale, helpW - 12 * scale, 44 * scale),
-                          "WASD move · mouse look · Space jump · Shift sprint · F fly · L flashlight\n" +
-                          "Hold LMB mine · RMB place · 1-0 / wheel select · Esc pause",
+                          "WASD move · mouse look · Space jump · Shift sneak · Ctrl/2xW sprint · F fly\n" +
+                          "Hold LMB mine · hold RMB place · E inventory · MMB pick · F5 camera · Esc pause",
                           helpStyle);
 
                 if (!SuppressClickOverlay && !_player.PointerLocked &&
